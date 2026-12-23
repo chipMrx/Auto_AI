@@ -1,0 +1,174 @@
+<UserControl x:Class="FbAutoPoster.Views.FeatureHubView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Background="#F3F4F6">
+
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis"/>
+
+        <Style x:Key="FeatureCardStyle" TargetType="Border">
+            <Setter Property="Background" Value="White"/>
+            <Setter Property="BorderBrush" Value="#E5E7EB"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="12"/>
+            <Setter Property="Padding" Value="18"/>
+            <Setter Property="Margin" Value="0,0,16,16"/>
+            <Setter Property="Width" Value="370"/>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="BorderBrush" Value="#93C5FD"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="OpenFeatureButtonStyle" TargetType="Button">
+            <Setter Property="Background" Value="#2563EB"/>
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="BorderBrush" Value="#2563EB"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="14,7"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="#1D4ED8"/>
+                    <Setter Property="BorderBrush" Value="#1D4ED8"/>
+                </Trigger>
+                <Trigger Property="IsEnabled" Value="False">
+                    <Setter Property="Background" Value="#E5E7EB"/>
+                    <Setter Property="BorderBrush" Value="#D1D5DB"/>
+                    <Setter Property="Foreground" Value="#6B7280"/>
+                    <Setter Property="Cursor" Value="Arrow"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+    </UserControl.Resources>
+
+    <Grid Margin="24,20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <!-- HEADER MÀN HÌNH QUẢN LÝ TÍNH NĂNG -->
+        <Border Grid.Row="0" Background="White" BorderBrush="#E5E7EB" BorderThickness="1" CornerRadius="12" Padding="20,16" Margin="0,0,0,16">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Left" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="QUẢN LÝ TÍNH NĂNG" FontSize="20" FontWeight="Bold" Foreground="#111827" VerticalAlignment="Center"/>
+                        <Border Background="#EFF6FF" BorderBrush="#BFDBFE" BorderThickness="1" CornerRadius="10" Padding="8,2" Margin="10,0,0,0" VerticalAlignment="Center">
+                            <TextBlock x:Name="TxtFeatureStats" Text="1 tính năng sẵn sàng" FontSize="11.5" FontWeight="SemiBold" Foreground="#1D4ED8"/>
+                        </Border>
+                    </StackPanel>
+                    <TextBlock Text="Chọn tính năng bên dưới để mở giao diện thao tác. Bạn có thể bật/tắt trạng thái kích hoạt hoặc tìm nhanh theo tên."
+                               FontSize="12.5" Foreground="#6B7280" Margin="0,5,0,0"/>
+                </StackPanel>
+
+                <!-- Tìm kiếm & lọc tính năng -->
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <Grid Width="230" Margin="0,0,8,0">
+                        <TextBox x:Name="TxtSearchFeature" Height="34" VerticalContentAlignment="Center"
+                                 Padding="10,4" FontSize="12.5" TextChanged="TxtSearchFeature_TextChanged"
+                                 ToolTip="Nhập tên hoặc mô tả tính năng để lọc"/>
+                        <TextBlock x:Name="TxtSearchPlaceholder" Text="Tìm kiếm tính năng..."
+                                   IsHitTestVisible="False" Foreground="#9CA3AF" FontSize="12.5"
+                                   VerticalAlignment="Center" Margin="12,0,0,0"/>
+                    </Grid>
+
+                    <ComboBox x:Name="CboFilter" Width="136" Height="34" VerticalContentAlignment="Center"
+                              FontSize="12.5" SelectedIndex="0" SelectionChanged="CboFilter_SelectionChanged">
+                        <ComboBoxItem Content="Tất cả" Tag="all"/>
+                        <ComboBoxItem Content="Đang kích hoạt" Tag="enabled"/>
+                        <ComboBoxItem Content="Sắp ra mắt" Tag="upcoming"/>
+                    </ComboBox>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- TIÊU ĐỀ DANH SÁCH -->
+        <TextBlock Grid.Row="1" Text="DANH SÁCH TÍNH NĂNG" FontSize="12" FontWeight="Bold"
+                   Foreground="#6B7280" Margin="4,0,0,10"/>
+
+        <!-- LƯỚI THẺ TÍNH NĂNG -->
+        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+                <ItemsControl x:Name="IcFeatures">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <WrapPanel Orientation="Horizontal"/>
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border Style="{StaticResource FeatureCardStyle}"
+                                    MouseLeftButtonDown="FeatureCard_MouseLeftButtonDown"
+                                    Tag="{Binding}">
+                                <Grid>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                    </Grid.RowDefinitions>
+
+                                    <!-- Đầu thẻ: Icon + Tên + Trạng thái -->
+                                    <DockPanel Grid.Row="0" Margin="0,0,0,12">
+                                        <Border DockPanel.Dock="Left" Width="46" Height="46" CornerRadius="10"
+                                                Background="{Binding AccentLightColor}" Margin="0,0,12,0">
+                                            <TextBlock Text="{Binding IconGlyph}" FontSize="22"
+                                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        </Border>
+
+                                        <Border DockPanel.Dock="Right" VerticalAlignment="Top" CornerRadius="10"
+                                                Background="{Binding StatusBackground}" Padding="8,3" Margin="8,0,0,0">
+                                            <TextBlock Text="{Binding StatusText}" FontSize="11" FontWeight="SemiBold"
+                                                       Foreground="{Binding StatusForeground}"/>
+                                        </Border>
+
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding Name}" FontSize="16" FontWeight="Bold" Foreground="#111827"/>
+                                            <TextBlock Text="{Binding Subtitle}" FontSize="12" Foreground="#6B7280" Margin="0,2,0,0"
+                                                       TextTrimming="CharacterEllipsis"/>
+                                        </StackPanel>
+                                    </DockPanel>
+
+                                    <!-- Mô tả tính năng -->
+                                    <TextBlock Grid.Row="1" Text="{Binding Description}" TextWrapping="Wrap"
+                                               FontSize="12.5" Foreground="#374151" LineHeight="19"
+                                               MinHeight="57" Margin="0,0,0,12"/>
+
+                                    <!-- Tóm tắt dữ liệu hiện có -->
+                                    <Border Grid.Row="2" Background="#F9FAFB" BorderBrush="#E5E7EB" BorderThickness="1"
+                                            CornerRadius="6" Padding="10,7" Margin="0,0,0,14">
+                                        <TextBlock Text="{Binding SummaryInfo}" FontSize="11.5" Foreground="#4B5563"
+                                                   TextTrimming="CharacterEllipsis"/>
+                                    </Border>
+
+                                    <!-- Chân thẻ: Bật/tắt + Nút mở -->
+                                    <DockPanel Grid.Row="3">
+                                        <CheckBox DockPanel.Dock="Left" Content="Kích hoạt"
+                                                  IsChecked="{Binding IsEnabled, Mode=TwoWay}"
+                                                  Visibility="{Binding IsAvailable, Converter={StaticResource BoolToVis}}"
+                                                  Click="FeatureToggle_Click"
+                                                  VerticalAlignment="Center" FontSize="12" Foreground="#374151"/>
+
+                                        <Button DockPanel.Dock="Right" HorizontalAlignment="Right"
+                                                Content="{Binding ActionButtonText}"
+                                                IsEnabled="{Binding CanOpen}"
+                                                Style="{StaticResource OpenFeatureButtonStyle}"
+                                                Click="BtnOpenFeature_Click" Tag="{Binding}"/>
+                                    </DockPanel>
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+                <TextBlock x:Name="TxtEmptyState" Text="Không tìm thấy tính năng nào phù hợp với bộ lọc hiện tại."
+                           Visibility="Collapsed" FontSize="13" Foreground="#6B7280" Margin="4,16,0,0"/>
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</UserControl>

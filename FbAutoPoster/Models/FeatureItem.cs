@@ -1,0 +1,102 @@
+using System.ComponentModel;
+using System.Runtime.CompilerServices;
+
+namespace FbAutoPoster.Models
+{
+    public class FeatureItem : INotifyPropertyChanged
+    {
+        private bool _isEnabled = true;
+        private string _statusText = "Sẵn sàng";
+        private string _statusBackground = "#ECFDF5";
+        private string _statusForeground = "#047857";
+        private string _summaryInfo = string.Empty;
+
+        public string Id { get; set; } = string.Empty;
+        public string Name { get; set; } = string.Empty;
+        public string Subtitle { get; set; } = string.Empty;
+        public string Description { get; set; } = string.Empty;
+        public string Category { get; set; } = "Facebook Automation";
+        public string IconGlyph { get; set; } = "⚡";
+        public string AccentColor { get; set; } = "#2563EB";
+        public string AccentLightColor { get; set; } = "#EFF6FF";
+        public bool IsAvailable { get; set; } = true;
+
+        public bool IsEnabled
+        {
+            get => _isEnabled;
+            set
+            {
+                if (_isEnabled != value)
+                {
+                    _isEnabled = value;
+                    OnPropertyChanged();
+                    OnPropertyChanged(nameof(CanOpen));
+                    OnPropertyChanged(nameof(ActionButtonText));
+                }
+            }
+        }
+
+        public string StatusText
+        {
+            get => _statusText;
+            set
+            {
+                if (_statusText != value)
+                {
+                    _statusText = value;
+                    OnPropertyChanged();
+                }
+            }
+        }
+
+        public string StatusBackground
+        {
+            get => _statusBackground;
+            set
+            {
+                if (_statusBackground != value)
+                {
+                    _statusBackground = value;
+                    OnPropertyChanged();
+                }
+            }
+        }
+
+        public string StatusForeground
+        {
+            get => _statusForeground;
+            set
+            {
+                if (_statusForeground != value)
+                {
+                    _statusForeground = value;
+                    OnPropertyChanged();
+                }
+            }
+        }
+
+        public string SummaryInfo
+        {
+            get => _summaryInfo;
+            set
+            {
+                if (_summaryInfo != value)
+                {
+                    _summaryInfo = value;
+                    OnPropertyChanged();
+                }
+            }
+        }
+
+        public bool CanOpen => IsAvailable && IsEnabled;
+
+        public string ActionButtonText => !IsAvailable
+            ? "Đang phát triển"
+            : (IsEnabled ? "Mở tính năng →" : "Đang tạm tắt");
+
+        public event PropertyChangedEventHandler? PropertyChanged;
+
+        protected void OnPropertyChanged([CallerMemberName] string? propertyName = null)
+            => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+    }
+}

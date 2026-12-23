@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text.Json.Serialization;
@@ -1182,17 +1183,48 @@ namespace FbAutoPoster.Services
 
             return null;
         }
+        private sealed class ProfileSwitchCandidate
+        {
+            [JsonPropertyName("index")]
+            public int Index { get; set; }
+
+            [JsonPropertyName("text")]
+            public string Text { get; set; } = string.Empty;
+
+            [JsonPropertyName("ariaLabel")]
+            public string AriaLabel { get; set; } = string.Empty;
+
+            [JsonPropertyName("profileName")]
+            public string ProfileName { get; set; } = string.Empty;
+
+            [JsonPropertyName("isSelected")]
+            public bool IsSelected { get; set; }
+        }
+
+        private sealed class AccountMenuInfo
+        {
+            [JsonPropertyName("currentName")]
+            public string CurrentName { get; set; } = string.Empty;
+
+            [JsonPropertyName("isFanpageMode")]
+            public bool IsFanpageMode { get; set; }
+
+            [JsonPropertyName("quickSwitches")]
+            public ProfileSwitchCandidate[] QuickSwitches { get; set; } = Array.Empty<ProfileSwitchCandidate>();
+        }
+
+        private static bool IsGenericPersonalPlaceholder(string? name)
+        {
+            if (string.IsNullOrWhiteSpace(name)) return true;
+            string n = name.Trim();
+            return n.Equals("Tài khoản cá nhân", StringComparison.OrdinalIgnoreCase) ||
+                   n.Equals("Tài khoản cá nhân (Mặc định)", StringComparison.OrdinalIgnoreCase) ||
+                   n.Equals("Personal Account", StringComparison.OrdinalIgnoreCase);
+        }
+
         private async Task TrySwitchIdentityAsync(IPage page, PostingIdentity target, Action<string> log, CancellationToken ct)
         {
-            string? currentName = await TryReadCurrentProfileNameAsync(page);
-            if (!string.IsNullOrEmpty(currentName) &&
-                currentName.Equals(target.Name, StringComparison.OrdinalIgnoreCase))
-            {
-                log($"Đang ở đúng tư cách: {target.DisplayName}");
-                return;
-            }
-
-            log($"Đang thử chuyển sang tư cách: {target.DisplayName}...");
+            log($"Đang kiểm tra và chuyển sang tư cách: {target.DisplayName}...");
             try
             {
                 var profileMenuBtn = page.Locator("[aria-label='Trang cá nhân của bạn'], [aria-label='Your profile'], [aria-label='Tài khoản'], [aria-label='Account']").First;
@@ -1203,29 +1235,154 @@ namespace FbAutoPoster.Services
                 }
 
                 await profileMenuBtn.ClickAsync();
-                await Task.Delay(5000, ct);
+                await Task.Delay(2500, ct);
 
-                // Thử bấm "Xem tất cả trang cá nhân" / "See all profiles" nếu có
-                var seeAllBtn = page.GetByRole(AriaRole.Button, new() { NameRegex = new Regex("Xem tất cả trang cá nhân|See all profiles", RegexOptions.IgnoreCase) }).First;
-                if (await seeAllBtn.CountAsync() > 0 && await seeAllBtn.IsVisibleAsync())
+                var accountDialog = page.Locator("[role='dialog'][aria-label='Trang cá nhân của bạn'], [role='dialog'][aria-label='Your profile'], [role='dialog'][aria-label='Tài khoản'], [role='dialog'][aria-label='Account']").First;
+                try
                 {
-                    await seeAllBtn.ClickAsync();
-                    await Task.Delay(1500, ct);
+                    await accountDialog.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible, Timeout = 5000 });
+                }
+                catch
+                {
+                    log("Không mở được menu tài khoản góc phải — giữ nguyên tư cách hiện tại.");
+                    return;
                 }
 
-                var targetOption = page.GetByText(target.Name, new() { Exact = false }).First;
-                if (await targetOption.CountAsync() > 0 && await targetOption.IsVisibleAsync())
+                // Đọc thông tin tư cách đang hoạt động (tên thật, có đang ở chế độ Fanpage không, và các nút Chuyển sang nhanh)
+                var menuInfo = await accountDialog.EvaluateAsync<AccountMenuInfo>(@"dlg => {
+                    const meLink = dlg.querySelector('a[href=""/me/""], a[href*=""facebook.com/me""]');
+                    const currentName = meLink ? (meLink.innerText || '').trim().split('\n')[0].trim() : '';
+
+                    const hasBizSuite = Boolean(dlg.querySelector('a[href*=""business.facebook.com""]')) ||
+                                        /Meta Business Suite|Bảng điều khiển chuyên nghiệp|Professional dashboard/i.test(dlg.innerText || '');
+
+                    const btns = Array.from(dlg.querySelectorAll('[role=""button""], button'));
+                    const quickSwitches = [];
+                    btns.forEach((b, idx) => {
+                        const rect = b.getBoundingClientRect();
+                        if (rect.width <= 0 || rect.height <= 0) return;
+                        const aria = (b.getAttribute('aria-label') || '').trim();
+                        const text = (b.innerText || '').trim().replace(/\s+/g, ' ');
+                        const m = aria.match(/^(?:Chuyển sang|Switch to)\s+(.+)$/i);
+                        if (m) {
+                            quickSwitches.push({
+                                index: idx,
+                                text,
+                                ariaLabel: aria,
+                                profileName: m[1].trim(),
+                                isSelected: false
+                            });
+                        }
+                    });
+
+                    return { currentName, isFanpageMode: hasBizSuite, quickSwitches };
+                }");
+
+                string currentName = menuInfo?.CurrentName ?? string.Empty;
+                bool isFanpageMode = menuInfo?.IsFanpageMode == true;
+                var quickSwitches = menuInfo?.QuickSwitches ?? Array.Empty<ProfileSwitchCandidate>();
+
+                log($"Tư cách đang hoạt động trên trình duyệt: '{(string.IsNullOrEmpty(currentName) ? "(không rõ)" : currentName)}' ({(isFanpageMode ? "Chế độ Fanpage" : "Chế độ Cá nhân")}).");
+
+                // 1. Trường hợp người dùng chọn TÀI KHOẢN CÁ NHÂN
+                if (target.Type == IdentityType.PersonalAccount)
                 {
-                    await targetOption.ClickAsync();
-                    log($"Đã chọn chuyển sang '{target.Name}', đang chờ tải lại trang...");
-                    await Task.Delay(5000, ct);
+                    bool isPlaceholder = IsGenericPersonalPlaceholder(target.Name);
+
+                    if (!isFanpageMode && (isPlaceholder || currentName.Equals(target.Name, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        await page.Keyboard.PressAsync("Escape");
+                        await Task.Delay(500, ct);
+                        log($"Đang ở đúng tài khoản cá nhân: '{currentName}'.");
+                        return;
+                    }
+
+                    // Nếu đang ở chế độ Fanpage và target là "Tài khoản cá nhân" -> nút "Chuyển sang ..." đầu tiên chính là tài khoản cá nhân gốc
+                    if (isFanpageMode && isPlaceholder && quickSwitches.Length > 0)
+                    {
+                        var personalSwitch = quickSwitches[0];
+                        await accountDialog.Locator("[role='button'], button").Nth(personalSwitch.Index).ClickAsync();
+                        log($"Phát hiện đang ở chế độ Fanpage '{currentName}' — đang chuyển về tài khoản cá nhân '{personalSwitch.ProfileName}', chờ tải lại trang...");
+                        await Task.Delay(5500, ct);
+                        return;
+                    }
                 }
                 else
                 {
-                    // Đóng menu nếu không tìm thấy
-                    await page.Keyboard.PressAsync("Escape");
-                    log($"Không tìm thấy '{target.Name}' trong danh sách chuyển nhanh — vui lòng kiểm tra lại tên chính xác.");
+                    // 2. Trường hợp người dùng chọn FANPAGE và đang ở đúng Fanpage đó rồi
+                    if (!string.IsNullOrEmpty(currentName) &&
+                        currentName.Equals(target.Name, StringComparison.OrdinalIgnoreCase))
+                    {
+                        await page.Keyboard.PressAsync("Escape");
+                        await Task.Delay(500, ct);
+                        log($"Đang ở đúng tư cách Fanpage: '{currentName}'.");
+                        return;
+                    }
                 }
+
+                // 3. Thử tìm khớp trực tiếp trong danh sách chuyển nhanh ở Menu cấp 1
+                var directMatch = quickSwitches.FirstOrDefault(q =>
+                    q.ProfileName.Equals(target.Name, StringComparison.OrdinalIgnoreCase) ||
+                    q.Text.Equals(target.Name, StringComparison.OrdinalIgnoreCase));
+
+                if (directMatch != null)
+                {
+                    await accountDialog.Locator("[role='button'], button").Nth(directMatch.Index).ClickAsync();
+                    log($"Đã chọn chuyển sang '{directMatch.ProfileName}', đang chờ tải lại trang...");
+                    await Task.Delay(5500, ct);
+                    return;
+                }
+
+                // 4. Mở danh sách "Xem tất cả trang cá nhân" / "See all profiles" (Menu cấp 2) để tìm trong toàn bộ danh sách
+                var seeAllBtn = accountDialog.Locator("[role='button'], button")
+                    .Filter(new LocatorFilterOptions { HasTextRegex = new Regex("Xem tất cả trang cá nhân|See all profiles", RegexOptions.IgnoreCase) })
+                    .First;
+                if (await seeAllBtn.CountAsync() > 0 && await seeAllBtn.IsVisibleAsync())
+                {
+                    await seeAllBtn.ClickAsync();
+                    await Task.Delay(2000, ct);
+
+                    var allProfiles = await accountDialog.EvaluateAsync<ProfileSwitchCandidate[]>(@"dlg => {
+                        const btns = Array.from(dlg.querySelectorAll('[role=""button""], button'));
+                        const list = [];
+                        btns.forEach((b, idx) => {
+                            const rect = b.getBoundingClientRect();
+                            if (rect.width <= 0 || rect.height <= 0) return;
+                            const aria = (b.getAttribute('aria-label') || '').trim();
+                            const text = (b.innerText || '').trim().replace(/\s+/g, ' ');
+                            if (!text) return;
+                            if (/^(Quay lại|Back|Xem tất cả|See all)/i.test(text) || /^(Quay lại|Back|Chuyển sang|Switch to|Xem tất cả|See all|Liên kết)/i.test(aria)) return;
+                            const isSelected = /đang chọn|selected/i.test(aria);
+                            const cleanName = aria.split(',')[0].trim() || text;
+                            list.push({ index: idx, text, ariaLabel: aria, profileName: cleanName, isSelected });
+                        });
+                        return list;
+                    }") ?? Array.Empty<ProfileSwitchCandidate>();
+
+                    ProfileSwitchCandidate? chosen = allProfiles.FirstOrDefault(p =>
+                        !p.IsSelected &&
+                        (p.ProfileName.Equals(target.Name, StringComparison.OrdinalIgnoreCase) ||
+                         p.Text.StartsWith(target.Name, StringComparison.OrdinalIgnoreCase)));
+
+                    // Nếu target là placeholder "Tài khoản cá nhân" và đang ở Fanpage -> chọn hồ sơ không phải đang chọn đầu tiên
+                    if (chosen == null && target.Type == IdentityType.PersonalAccount && IsGenericPersonalPlaceholder(target.Name) && isFanpageMode)
+                    {
+                        chosen = allProfiles.FirstOrDefault(p => !p.IsSelected);
+                    }
+
+                    if (chosen != null)
+                    {
+                        await accountDialog.Locator("[role='button'], button").Nth(chosen.Index).ClickAsync();
+                        log($"Đã chọn chuyển sang '{chosen.ProfileName}', đang chờ tải lại trang...");
+                        await Task.Delay(5500, ct);
+                        return;
+                    }
+                }
+
+                // Không tìm thấy -> đóng menu sạch sẽ
+                await page.Keyboard.PressAsync("Escape");
+                await Task.Delay(500, ct);
+                log($"Cảnh báo: Không tìm thấy '{target.Name}' trong menu chuyển trang cá nhân (đang ở '{currentName}').");
             }
             catch (Exception ex)
             {
@@ -1233,14 +1390,666 @@ namespace FbAutoPoster.Services
             }
         }
 
+        // ==========================================
+        // TÍNH NĂNG ĐI DẠO NHÓM (LIKE / FOLLOW / COMMENT)
+        // ==========================================
+
+        /// <summary>
+        /// Đi dạo lần lượt từng nhóm đã chọn, thực hiện các hành động Like / Follow / Comment theo cấu hình từng nhóm.
+        /// Dừng rời nhóm khi đạt giới hạn thời gian (mặc định 3–5 phút) HOẶC số bài đầu tiên (mặc định 10 bài).
+        /// </summary>
+        public async Task StrollGroupsAsync(
+            PostingIdentity identity,
+            IReadOnlyList<StrollGroupItem> targetGroups,
+            StrollRunOptions options,
+            Action<string> log,
+            CancellationToken ct)
+        {
+            using var playwright = await Playwright.CreateAsync();
+            await using var context = await LaunchPersistentBrowserAsync(playwright, options.BrowserChannel, headless: false, log);
+            var page = context.Pages.Count > 0 ? context.Pages[0] : await context.NewPageAsync();
+
+            log("Đang mở Facebook và kiểm tra phiên đăng nhập...");
+            await page.GotoAsync("https://www.facebook.com/", new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 60000 });
+            await Task.Delay(2500, ct);
+
+            if (page.Url.Contains("login", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException("Chưa đăng nhập Facebook. Hãy bấm 'Đăng nhập FB' trước.");
+            }
+
+            await TrySwitchIdentityAsync(page, identity, log, ct);
+
+            for (int i = 0; i < targetGroups.Count; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                var group = targetGroups[i];
+
+                var activeActions = new List<string>();
+                if (group.DoLike) activeActions.Add("Like");
+                if (group.DoFollow) activeActions.Add("Follow");
+                if (group.DoComment) activeActions.Add("Comment");
+                string actionSummary = activeActions.Count > 0 ? string.Join(" + ", activeActions) : "Chỉ lướt xem";
+
+                group.StatusText = "Đang vào nhóm...";
+                log($"[{i + 1}/{targetGroups.Count}] Bắt đầu đi dạo nhóm '{group.GroupName}' ({actionSummary})");
+
+                try
+                {
+                    await StrollSingleGroupAsync(page, group, options, log, ct);
+                }
+                catch (OperationCanceledException)
+                {
+                    group.StatusText = "Đã hủy";
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    group.StatusText = "Lỗi";
+                    log($"[{i + 1}/{targetGroups.Count}] LỖI khi đi dạo nhóm '{group.GroupName}': {ex.Message}");
+                }
+
+                // Nghỉ ngẫu nhiên trước khi ghé nhóm tiếp theo
+                if (i < targetGroups.Count - 1)
+                {
+                    int minSec = Math.Max(3, options.MinGroupDelaySeconds);
+                    int maxSec = Math.Max(minSec, options.MaxGroupDelaySeconds);
+                    int waitSeconds = Random.Shared.Next(minSec, maxSec + 1);
+                    log($"Đang nghỉ {waitSeconds} giây trước khi ghé nhóm tiếp theo...");
+
+                    for (int s = waitSeconds; s > 0; s--)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        await Task.Delay(1000, ct);
+                    }
+                }
+            }
+        }
+
+        private async Task StrollSingleGroupAsync(
+            IPage page,
+            StrollGroupItem group,
+            StrollRunOptions options,
+            Action<string> log,
+            CancellationToken ct)
+        {
+            await page.GotoAsync(group.GroupUrl, new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 60000 });
+            await Task.Delay(3000, ct);
+
+            // Xử lý popup chào mừng / quy tắc nhóm nếu có khi mới vào
+            await DismissPreComposerModalsAsync(page, log, ct);
+
+            int minDurationSec = Math.Max(30, options.MinMinutesPerGroup * 60);
+            int maxDurationSec = Math.Max(minDurationSec, options.MaxMinutesPerGroup * 60);
+            int targetSeconds = Random.Shared.Next(minDurationSec, maxDurationSec + 1);
+            int maxPosts = Math.Max(1, options.MaxPostsPerGroup);
+
+            log($"  → Mục tiêu nhóm này: tối đa {maxPosts} bài đầu tiên HOẶC {FormatDuration(targetSeconds)} (hết điều kiện nào trước sẽ chuyển nhóm).");
+
+            var sw = Stopwatch.StartNew();
+            int processedPosts = 0;
+            int likeCount = 0;
+            int followCount = 0;
+            int commentCount = 0;
+            int emptyScrolls = 0;
+            int postCounter = 0;
+            int lastCommentIndex = -1;
+
+            var validComments = options.Comments
+                .Where(c => !string.IsNullOrWhiteSpace(c))
+                .Select(c => c.Trim())
+                .ToList();
+
+            if (group.DoComment && validComments.Count == 0 && !options.DryRun)
+            {
+                log("  → Cảnh báo: Đã bật Comment nhưng danh sách câu bình luận đang trống, sẽ bỏ qua hành động Comment.");
+            }
+
+            while (processedPosts < maxPosts && sw.Elapsed.TotalSeconds < targetSeconds)
+            {
+                ct.ThrowIfCancellationRequested();
+
+                var postLocator = await TryFindNextUnstrolledPostAsync(page, ++postCounter);
+                if (postLocator == null)
+                {
+                    emptyScrolls++;
+                    if (emptyScrolls > 8)
+                    {
+                        log("  → Không thấy thêm bài viết mới sau nhiều lần cuộn — kết thúc đi dạo nhóm này.");
+                        break;
+                    }
+
+                    int wheelDelta = Random.Shared.Next(700, 1150);
+                    await page.Mouse.WheelAsync(0, wheelDelta);
+                    await DelayWithLimitAsync(Random.Shared.Next(1500, 2600), sw, targetSeconds, ct);
+                    continue;
+                }
+
+                emptyScrolls = 0;
+                processedPosts++;
+
+                // Cuộn bài viết vào giữa màn hình để Facebook render đầy đủ nút tương tác
+                try
+                {
+                    await postLocator.EvaluateAsync("el => el.scrollIntoView({ behavior: 'smooth', block: 'center' })");
+                }
+                catch
+                {
+                    // Bỏ qua nếu bài bị gỡ
+                }
+
+                await DelayWithLimitAsync(Random.Shared.Next(1200, 2200), sw, targetSeconds, ct);
+                if (sw.Elapsed.TotalSeconds >= targetSeconds) break;
+
+                group.StatusText = $"Đang đi dạo: {processedPosts}/{maxPosts} bài ({FormatDuration((int)sw.Elapsed.TotalSeconds)}/{FormatDuration(targetSeconds)})";
+
+                if (options.DryRun)
+                {
+                    log($"  [Bài #{processedPosts}/{maxPosts}] [Dry Run] Đã lướt xem bài (Like={group.DoLike}, Follow={group.DoFollow}, Comment={group.DoComment}).");
+                }
+                else
+                {
+                    // 1. Hành động LIKE
+                    if (group.DoLike && sw.Elapsed.TotalSeconds < targetSeconds)
+                    {
+                        if (await TryLikePostAsync(postLocator, ct))
+                        {
+                            likeCount++;
+                            log($"  [Bài #{processedPosts}/{maxPosts}] ✓ Đã Like.");
+                            await DelayWithLimitAsync(Random.Shared.Next(900, 1800), sw, targetSeconds, ct);
+                        }
+                        else
+                        {
+                            log($"  [Bài #{processedPosts}/{maxPosts}] - Bỏ qua Like (đã Like trước đó hoặc không có nút).");
+                        }
+                    }
+
+                    // 2. Hành động FOLLOW
+                    if (group.DoFollow && sw.Elapsed.TotalSeconds < targetSeconds)
+                    {
+                        if (await TryFollowFromPostAsync(postLocator, ct))
+                        {
+                            followCount++;
+                            log($"  [Bài #{processedPosts}/{maxPosts}] ✓ Đã Follow tác giả/trang.");
+                            await DelayWithLimitAsync(Random.Shared.Next(900, 1800), sw, targetSeconds, ct);
+                        }
+                    }
+
+                    // 3. Hành động COMMENT
+                    if (group.DoComment && validComments.Count > 0 && sw.Elapsed.TotalSeconds < targetSeconds)
+                    {
+                        int chosenIdx = PickRandomCommentIndex(validComments.Count, lastCommentIndex);
+                        lastCommentIndex = chosenIdx;
+                        string commentText = validComments[chosenIdx];
+
+                        if (await TryCommentOnPostAsync(page, postLocator, commentText, log, ct))
+                        {
+                            commentCount++;
+                            log($"  [Bài #{processedPosts}/{maxPosts}] ✓ Đã Comment: \"{commentText}\"");
+                            await DelayWithLimitAsync(Random.Shared.Next(1200, 2200), sw, targetSeconds, ct);
+                        }
+                        else
+                        {
+                            log($"  [Bài #{processedPosts}/{maxPosts}] - Không gửi được Comment (bài có thể đã tắt bình luận).");
+                        }
+                    }
+
+                    // Đóng các popup phụ nếu phát sinh sau khi tương tác
+                    await DismissPreComposerModalsAsync(page, log, ct);
+                }
+
+                group.StatusText = $"Đang đi dạo: {processedPosts}/{maxPosts} bài | L:{likeCount} F:{followCount} C:{commentCount}";
+
+                if (processedPosts >= maxPosts || sw.Elapsed.TotalSeconds >= targetSeconds)
+                    break;
+
+                // Cuộn xuống nhẹ và nghỉ tự nhiên giữa các bài viết
+                await page.Mouse.WheelAsync(0, Random.Shared.Next(380, 720));
+                int minPostDelayMs = Math.Max(1, options.MinPostDelaySeconds) * 1000;
+                int maxPostDelayMs = Math.Max(minPostDelayMs, options.MaxPostDelaySeconds * 1000);
+                int postWaitMs = Random.Shared.Next(minPostDelayMs, maxPostDelayMs + 1);
+                await DelayWithLimitAsync(postWaitMs, sw, targetSeconds, ct);
+            }
+
+            sw.Stop();
+            string reason = processedPosts >= maxPosts
+                ? $"đạt {processedPosts}/{maxPosts} bài đầu tiên"
+                : sw.Elapsed.TotalSeconds >= targetSeconds
+                    ? $"hết thời gian {FormatDuration(targetSeconds)}"
+                    : "hết bài hiển thị";
+
+            string modePrefix = options.DryRun ? "[Dry Run] " : string.Empty;
+            group.StatusText = $"{modePrefix}Xong ({processedPosts} bài | L:{likeCount} F:{followCount} C:{commentCount})";
+            log($"  ✓ Rời nhóm '{group.GroupName}' ({reason}, tổng {FormatDuration((int)sw.Elapsed.TotalSeconds)} | {processedPosts} bài | Like: {likeCount}, Follow: {followCount}, Comment: {commentCount}).");
+        }
+
+        private static async Task<ILocator?> TryFindNextUnstrolledPostAsync(IPage page, int sequenceId)
+        {
+            string tag = $"p_{sequenceId}";
+            bool found = await page.EvaluateAsync<bool>(@"(tag) => {
+                const hasPostActions = (el) => {
+                    const btns = el.querySelectorAll('[role=""button""], button');
+                    for (const b of btns) {
+                        const closestArt = b.closest('[role=""article""]');
+                        if (closestArt && closestArt !== el) continue;
+                        const aria = (b.getAttribute('aria-label') || '').trim();
+                        const txt = (b.innerText || '').trim().replace(/\s+/g, ' ');
+                        if (/^(Bày tỏ cảm xúc Thích|Thích|Gỡ Thích|Gỡ bày tỏ cảm xúc|Like|React Like|Remove Like|Unlike|Bình luận(\s+về(\s|$)|$)|Viết bình luận|Comment(\s+on(\s|$)|$)|Leave a comment|Hành động đối với bài viết|Actions for this post)/i.test(aria) ||
+                            /^(Thích|Like|Bình luận|Comment|Theo dõi|Follow)$/i.test(txt)) {
+                            return true;
+                        }
+                    }
+                    return false;
+                };
+
+                const isValidPostElement = (el) => {
+                    if (!el || el.getAttribute('data-fbap-strolled') === '1') return false;
+                    if (el.closest('[role=""dialog""], [role=""alertdialog""]')) return false;
+                    const rect = el.getBoundingClientRect();
+                    const style = window.getComputedStyle(el);
+                    if (rect.width < 250 || rect.height < 120) return false;
+                    if (style.display === 'none' || style.visibility === 'hidden') return false;
+                    return hasPostActions(el);
+                };
+
+                // Ưu tiên 1: Các phần tử con trực tiếp trong [role='feed'] (cấu trúc Facebook nhóm hiện tại)
+                const feed = document.querySelector('[role=""feed""]');
+                if (feed) {
+                    const children = Array.from(feed.children);
+                    for (const child of children) {
+                        if (isValidPostElement(child)) {
+                            child.setAttribute('data-fbap-strolled', '1');
+                            child.setAttribute('data-fbap-post-id', tag);
+                            return true;
+                        }
+                    }
+                }
+
+                // Fallback: Các [role='article'] cấp ngoài cùng (giao diện cũ hoặc nhóm không có [role='feed'])
+                const container = feed || document.querySelector('[role=""main""]') || document.body;
+                const articles = Array.from(container.querySelectorAll('[role=""article""]'));
+                for (const el of articles) {
+                    if (el.parentElement && el.parentElement.closest('[role=""article""]')) continue;
+                    if (isValidPostElement(el)) {
+                        el.setAttribute('data-fbap-strolled', '1');
+                        el.setAttribute('data-fbap-post-id', tag);
+                        return true;
+                    }
+                }
+                return false;
+            }", tag);
+
+            if (!found) return null;
+            return page.Locator($"[data-fbap-post-id='{tag}']").First;
+        }
+
+        private static async Task<bool> TryLikePostAsync(ILocator post, CancellationToken ct)
+        {
+            string marker = $"like_{Guid.NewGuid():N}";
+            bool marked;
+            try
+            {
+                marked = await post.EvaluateAsync<bool>(@"(postEl, marker) => {
+                    const buttons = Array.from(postEl.querySelectorAll('[role=""button""], button'));
+                    for (const btn of buttons) {
+                        // Bỏ qua nút thuộc bình luận lồng bên trong bài viết
+                        const closestArt = btn.closest('[role=""article""]');
+                        if (closestArt && closestArt !== postEl) continue;
+                        if (btn.getAttribute('aria-disabled') === 'true' || btn.disabled) continue;
+                        if (btn.getAttribute('aria-pressed') === 'true') continue;
+
+                        const rect = btn.getBoundingClientRect();
+                        const style = window.getComputedStyle(btn);
+                        if (rect.width <= 0 || rect.height <= 0 || style.display === 'none' || style.visibility === 'hidden') continue;
+
+                        const aria = (btn.getAttribute('aria-label') || '').trim();
+                        const text = (btn.innerText || '').trim().replace(/\s+/g, ' ');
+
+                        // Bỏ qua bài đã Like trước đó (Gỡ Thích / Gỡ bày tỏ cảm xúc / Bỏ thích / Remove Like / Unlike)
+                        if (/^(Gỡ|Bỏ|Remove|Unlike)(\s|$)/i.test(aria) || /^(Đã thích|Liked)$/i.test(text)) continue;
+
+                        // Khớp cả giao diện mới ('Bày tỏ cảm xúc Thích về bài viết của...') lẫn cũ ('Thích' / 'Like')
+                        const isLikeByAria =
+                            /^Bày tỏ cảm xúc Thích(\s|$)/i.test(aria) ||
+                            /^Thích(\s+bài viết(\s|$)|$)/i.test(aria) ||
+                            /^React Like(\s|$)/i.test(aria) ||
+                            /^Like(\s+.+post(\s|$)|$)/i.test(aria);
+
+                        const isLikeByText =
+                            /^(Thích|Like)$/i.test(text) &&
+                            !/bình luận|comment/i.test(aria);
+
+                        if (isLikeByAria || isLikeByText) {
+                            btn.setAttribute('data-fbap-act', marker);
+                            return true;
+                        }
+                    }
+                    return false;
+                }", marker);
+            }
+            catch
+            {
+                return false;
+            }
+
+            if (!marked) return false;
+
+            var btnLocator = post.Locator($"[data-fbap-act='{marker}']").First;
+            try
+            {
+                ct.ThrowIfCancellationRequested();
+                await btnLocator.EvaluateAsync("el => el.scrollIntoView({ behavior: 'instant', block: 'center' })");
+                await Task.Delay(250, ct);
+                await btnLocator.ClickAsync(new LocatorClickOptions { Timeout = 5000 });
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+            finally
+            {
+                try { await btnLocator.EvaluateAsync("el => el.removeAttribute('data-fbap-act')"); } catch { }
+            }
+        }
+
+        private static async Task<bool> TryFollowFromPostAsync(ILocator post, CancellationToken ct)
+        {
+            string marker = $"follow_{Guid.NewGuid():N}";
+            bool marked;
+            try
+            {
+                marked = await post.EvaluateAsync<bool>(@"(postEl, marker) => {
+                    const buttons = Array.from(postEl.querySelectorAll('[role=""button""], button'));
+                    for (const btn of buttons) {
+                        const closestArt = btn.closest('[role=""article""]');
+                        if (closestArt && closestArt !== postEl) continue;
+                        if (btn.getAttribute('aria-disabled') === 'true' || btn.disabled) continue;
+
+                        const rect = btn.getBoundingClientRect();
+                        const style = window.getComputedStyle(btn);
+                        if (rect.width <= 0 || rect.height <= 0 || style.display === 'none' || style.visibility === 'hidden') continue;
+
+                        const aria = (btn.getAttribute('aria-label') || '').trim();
+                        const text = (btn.innerText || '').trim().replace(/\s+/g, ' ');
+                        if (/^(Theo dõi|Follow)$/i.test(text) || /^(Theo dõi|Follow)$/i.test(aria)) {
+                            btn.setAttribute('data-fbap-act', marker);
+                            return true;
+                        }
+                    }
+                    return false;
+                }", marker);
+            }
+            catch
+            {
+                return false;
+            }
+
+            if (!marked) return false;
+
+            var btnLocator = post.Locator($"[data-fbap-act='{marker}']").First;
+            try
+            {
+                ct.ThrowIfCancellationRequested();
+                await btnLocator.EvaluateAsync("el => el.scrollIntoView({ behavior: 'instant', block: 'center' })");
+                await Task.Delay(250, ct);
+                await btnLocator.ClickAsync(new LocatorClickOptions { Timeout = 5000 });
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+            finally
+            {
+                try { await btnLocator.EvaluateAsync("el => el.removeAttribute('data-fbap-act')"); } catch { }
+            }
+        }
+
+        private static async Task<bool> TryCommentOnPostAsync(
+            IPage page,
+            ILocator post,
+            string commentText,
+            Action<string> log,
+            CancellationToken ct)
+        {
+            bool openedModal = false;
+            ILocator? commentBox = await FindCommentTextboxInScopeAsync(post);
+
+            if (commentBox == null)
+            {
+                // Bấm nút Bình luận / Comment của chính bài viết để mở ô nhập (inline hoặc modal bài viết)
+                string marker = $"cmtbtn_{Guid.NewGuid():N}";
+                bool marked = false;
+                try
+                {
+                    marked = await post.EvaluateAsync<bool>(@"(postEl, marker) => {
+                        const buttons = Array.from(postEl.querySelectorAll('[role=""button""], button'));
+                        for (const btn of buttons) {
+                            const closestArt = btn.closest('[role=""article""]');
+                            if (closestArt && closestArt !== postEl) continue;
+                            if (btn.getAttribute('aria-disabled') === 'true' || btn.disabled) continue;
+
+                            const rect = btn.getBoundingClientRect();
+                            const style = window.getComputedStyle(btn);
+                            if (rect.width <= 0 || rect.height <= 0 || style.display === 'none' || style.visibility === 'hidden') continue;
+
+                            const aria = (btn.getAttribute('aria-label') || '').trim();
+                            const text = (btn.innerText || '').trim().replace(/\s+/g, ' ');
+                            // Khớp cả giao diện mới ('Bình luận về bài viết của...') lẫn cũ ('Viết bình luận' / 'Bình luận' / 'Comment')
+                            // Loại trừ các nút phụ như 'Bình luận bằng nhãn dán', 'Bình luận bằng file GIF'
+                            const isCommentByAria =
+                                /^(Viết bình luận|Bình luận($|\s+về(\s|$))|Leave a comment|Comment($|\s+on(\s|$)))/i.test(aria);
+                            const isCommentByText =
+                                /^(Bình luận|Comment)$/i.test(text);
+
+                            if (isCommentByAria || isCommentByText) {
+                                btn.setAttribute('data-fbap-act', marker);
+                                return true;
+                            }
+                        }
+                        return false;
+                    }", marker);
+                }
+                catch
+                {
+                    return false;
+                }
+
+                if (!marked) return false;
+
+                var cmtBtn = post.Locator($"[data-fbap-act='{marker}']").First;
+                try
+                {
+                    await cmtBtn.EvaluateAsync("el => el.scrollIntoView({ behavior: 'instant', block: 'center' })");
+                    await Task.Delay(250, ct);
+                    await cmtBtn.ClickAsync(new LocatorClickOptions { Timeout = 5000 });
+                }
+                catch
+                {
+                    return false;
+                }
+                finally
+                {
+                    try { await cmtBtn.EvaluateAsync("el => el.removeAttribute('data-fbap-act')"); } catch { }
+                }
+
+                await Task.Delay(1500, ct);
+
+                // Kiểm tra xem Facebook có mở modal xem bài viết không
+                var topDialog = await GetTopVisibleDialogAsync(page);
+                if (topDialog != null)
+                {
+                    // Nếu nhóm hiện hộp thoại quy tắc/xác nhận trước khi bình luận thì xử lý luôn
+                    var dialogCommentBox = await FindCommentTextboxInScopeAsync(topDialog);
+                    if (dialogCommentBox == null)
+                    {
+                        string? ack = await TryAdvanceVerificationDialogAsync(topDialog, allowSecondaryDismiss: true, log, ct);
+                        if (ack != null)
+                        {
+                            await Task.Delay(1200, ct);
+                            topDialog = await GetTopVisibleDialogAsync(page);
+                            if (topDialog != null)
+                                dialogCommentBox = await FindCommentTextboxInScopeAsync(topDialog);
+                        }
+                    }
+
+                    if (dialogCommentBox != null)
+                    {
+                        commentBox = dialogCommentBox;
+                        openedModal = true;
+                    }
+                }
+
+                if (commentBox == null)
+                {
+                    commentBox = await FindCommentTextboxInScopeAsync(post);
+                }
+            }
+
+            if (commentBox == null)
+            {
+                if (openedModal) await CloseOpenPostDialogAsync(page, ct);
+                return false;
+            }
+
+            try
+            {
+                await commentBox.ScrollIntoViewIfNeededAsync(new LocatorScrollIntoViewIfNeededOptions { Timeout = 3000 });
+                await commentBox.ClickAsync(new LocatorClickOptions { Timeout = 5000 });
+                await Task.Delay(300, ct);
+
+                await page.Keyboard.TypeAsync(commentText, new KeyboardTypeOptions { Delay = 30 });
+                await Task.Delay(500, ct);
+                await page.Keyboard.PressAsync("Enter");
+                await Task.Delay(1500, ct);
+
+                // Fallback: nếu gõ Enter chưa gửi (ô vẫn còn nguyên text), thử bấm nút Gửi bình luận nếu có
+                try
+                {
+                    string remaining = (await commentBox.InnerTextAsync()).Trim();
+                    if (!string.IsNullOrEmpty(remaining) && remaining.Contains(commentText, StringComparison.OrdinalIgnoreCase))
+                    {
+                        var scope = openedModal ? (await GetTopVisibleDialogAsync(page) ?? post) : post;
+                        var sendBtn = scope.Locator("[aria-label='Bình luận']:not([aria-disabled='true']), [aria-label='Comment']:not([aria-disabled='true']), [aria-label='Gửi']:not([aria-disabled='true'])").Last;
+                        if (await sendBtn.CountAsync() > 0 && await sendBtn.IsVisibleAsync())
+                        {
+                            await sendBtn.ClickAsync(new LocatorClickOptions { Timeout = 3000 });
+                            await Task.Delay(1200, ct);
+                        }
+                    }
+                }
+                catch
+                {
+                    // Bỏ qua nếu textbox đã đóng/reset sau khi gửi thành công
+                }
+
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+            finally
+            {
+                if (openedModal)
+                {
+                    await CloseOpenPostDialogAsync(page, ct);
+                }
+            }
+        }
+
+        private static async Task<ILocator?> FindCommentTextboxInScopeAsync(ILocator scope)
+        {
+            string marker = $"cmtbx_{Guid.NewGuid():N}";
+            bool marked;
+            try
+            {
+                marked = await scope.EvaluateAsync<bool>(@"(root, marker) => {
+                    const boxes = Array.from(root.querySelectorAll('[role=""textbox""][contenteditable=""true""], [data-lexical-editor=""true""][role=""textbox""]'));
+                    for (const tb of boxes) {
+                        const rect = tb.getBoundingClientRect();
+                        const style = window.getComputedStyle(tb);
+                        if (rect.width < 60 || rect.height < 14) continue;
+                        if (style.display === 'none' || style.visibility === 'hidden') continue;
+
+                        const aria = (tb.getAttribute('aria-label') || '').trim();
+                        if (/bình luận|comment|câu trả lời|answer|trả lời|reply/i.test(aria)) {
+                            tb.setAttribute('data-fbap-cmtbx', marker);
+                            return true;
+                        }
+                    }
+                    return false;
+                }", marker);
+            }
+            catch
+            {
+                return null;
+            }
+
+            if (!marked) return null;
+            return scope.Locator($"[data-fbap-cmtbx='{marker}']").First;
+        }
+
+        private static async Task CloseOpenPostDialogAsync(IPage page, CancellationToken ct)
+        {
+            try
+            {
+                var topDialog = await GetTopVisibleDialogAsync(page);
+                if (topDialog == null) return;
+
+                var closeBtn = topDialog.Locator("[aria-label='Đóng'], [aria-label='Close']").First;
+                if (await closeBtn.CountAsync() > 0 && await closeBtn.IsVisibleAsync())
+                {
+                    await closeBtn.ClickAsync(new LocatorClickOptions { Timeout = 3000 });
+                }
+                else
+                {
+                    await page.Keyboard.PressAsync("Escape");
+                }
+                await Task.Delay(800, ct);
+            }
+            catch
+            {
+                try { await page.Keyboard.PressAsync("Escape"); } catch { }
+            }
+        }
+
+        private static int PickRandomCommentIndex(int count, int lastIndex)
+        {
+            if (count <= 1) return 0;
+            int idx = Random.Shared.Next(count);
+            if (idx == lastIndex)
+                idx = (idx + 1) % count;
+            return idx;
+        }
+
+        private static async Task DelayWithLimitAsync(int delayMs, Stopwatch sw, int targetSeconds, CancellationToken ct)
+        {
+            int remaining = delayMs;
+            while (remaining > 0 && sw.Elapsed.TotalSeconds < targetSeconds)
+            {
+                ct.ThrowIfCancellationRequested();
+                int step = Math.Min(500, remaining);
+                await Task.Delay(step, ct);
+                remaining -= step;
+            }
+        }
+
+        private static string FormatDuration(int totalSeconds)
+        {
+            int mins = Math.Max(0, totalSeconds) / 60;
+            int secs = Math.Max(0, totalSeconds) % 60;
+            return $"{mins:D2}:{secs:D2}";
+        }
+
         private static async Task<string?> TryReadCurrentProfileNameAsync(IPage page)
         {
             try
             {
                 return await page.EvaluateAsync<string?>(@"() => {
-                    const img = document.querySelector('svg[aria-label=""Trang cá nhân của bạn""] image, [aria-label=""Your profile""]');
-                    const link = document.querySelector('a[href*=""facebook.com/me""], a[aria-label=""Trang cá nhân""], a[aria-label=""Profile""]');
-                    if (link && link.innerText) return link.innerText.trim().split('\n')[0];
+                    const link = document.querySelector('a[href=""/me/""], a[href*=""facebook.com/me""], a[aria-label=""Trang cá nhân""], a[aria-label=""Profile""]');
+                    if (link && link.innerText) return link.innerText.trim().split('\n')[0].trim();
                     return null;
                 }");
             }

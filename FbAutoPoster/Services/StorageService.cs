@@ -11,6 +11,7 @@ namespace FbAutoPoster.Services
         private readonly string _dataDir;
         private readonly string _templatesPath;
         private readonly string _workspacePath;
+        private readonly string _strollConfigPath;
 
         private static readonly JsonSerializerOptions JsonOptions = new()
         {
@@ -24,6 +25,7 @@ namespace FbAutoPoster.Services
 
             _templatesPath = Path.Combine(_dataDir, "templates.json");
             _workspacePath = Path.Combine(_dataDir, "workspace.json");
+            _strollConfigPath = Path.Combine(_dataDir, "stroll_config.json");
         }
 
         public List<PostTemplate> LoadTemplates()
@@ -68,6 +70,28 @@ namespace FbAutoPoster.Services
         {
             string json = JsonSerializer.Serialize(data, JsonOptions);
             File.WriteAllText(_workspacePath, json);
+        }
+
+        public StrollConfig LoadStrollConfig()
+        {
+            if (!File.Exists(_strollConfigPath))
+                return new StrollConfig();
+
+            try
+            {
+                string json = File.ReadAllText(_strollConfigPath);
+                return JsonSerializer.Deserialize<StrollConfig>(json, JsonOptions) ?? new StrollConfig();
+            }
+            catch
+            {
+                return new StrollConfig();
+            }
+        }
+
+        public void SaveStrollConfig(StrollConfig config)
+        {
+            string json = JsonSerializer.Serialize(config, JsonOptions);
+            File.WriteAllText(_strollConfigPath, json);
         }
 
         private static AccountWorkspaceData CreateSampleWorkspace()
