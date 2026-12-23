@@ -1,0 +1,126 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text.Json;
+using FbAutoPoster.Models;
+
+namespace FbAutoPoster.Services
+{
+    public class StorageService
+    {
+        private readonly string _dataDir;
+        private readonly string _templatesPath;
+        private readonly string _workspacePath;
+
+        private static readonly JsonSerializerOptions JsonOptions = new()
+        {
+            WriteIndented = true
+        };
+
+        public StorageService()
+        {
+            _dataDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "data");
+            Directory.CreateDirectory(_dataDir);
+
+            _templatesPath = Path.Combine(_dataDir, "templates.json");
+            _workspacePath = Path.Combine(_dataDir, "workspace.json");
+        }
+
+        public List<PostTemplate> LoadTemplates()
+        {
+            if (!File.Exists(_templatesPath))
+                return CreateSampleTemplates();
+
+            try
+            {
+                string json = File.ReadAllText(_templatesPath);
+                return JsonSerializer.Deserialize<List<PostTemplate>>(json, JsonOptions) ?? new List<PostTemplate>();
+            }
+            catch
+            {
+                return new List<PostTemplate>();
+            }
+        }
+
+        public void SaveTemplates(IEnumerable<PostTemplate> templates)
+        {
+            string json = JsonSerializer.Serialize(templates, JsonOptions);
+            File.WriteAllText(_templatesPath, json);
+        }
+
+        public AccountWorkspaceData LoadWorkspace()
+        {
+            if (!File.Exists(_workspacePath))
+                return CreateSampleWorkspace();
+
+            try
+            {
+                string json = File.ReadAllText(_workspacePath);
+                return JsonSerializer.Deserialize<AccountWorkspaceData>(json, JsonOptions) ?? CreateSampleWorkspace();
+            }
+            catch
+            {
+                return CreateSampleWorkspace();
+            }
+        }
+
+        public void SaveWorkspace(AccountWorkspaceData data)
+        {
+            string json = JsonSerializer.Serialize(data, JsonOptions);
+            File.WriteAllText(_workspacePath, json);
+        }
+
+        private static AccountWorkspaceData CreateSampleWorkspace()
+        {
+            var data = new AccountWorkspaceData
+            {
+                Identities = new List<PostingIdentity>
+                {
+                    new() { Id = "acc_personal", Name = "Tài khoản cá nhân (Mặc định)", Type = IdentityType.PersonalAccount },
+                    new() { Id = "page_sample_1", Name = "Fanpage Shop Mẫu A", Type = IdentityType.FanPage },
+                    new() { Id = "page_sample_2", Name = "Fanpage Shop Mẫu B", Type = IdentityType.FanPage }
+                }
+            };
+
+            for (int i = 1; i <= 8; i++)
+            {
+                data.Groups.Add(new FacebookGroupItem
+                {
+                    GroupId = $"G{i}",
+                    GroupName = $"G{i} - Nhóm mẫu #{i} (hãy bấm Đồng bộ FB để nạp nhóm thật)",
+                    GroupUrl = $"https://www.facebook.com/groups/sample_group_{i}/"
+                });
+            }
+
+            return data;
+        }
+
+        private static List<PostTemplate> CreateSampleTemplates()
+        {
+            return new List<PostTemplate>
+            {
+                new()
+                {
+                    TemplateName = "Bài đăng BA",
+                    SelectedIdentityId = "acc_personal",
+                    Content = "Nội dung mẫu cho bài đăng BA.\nBạn có thể chỉnh sửa và bấm Lưu mẫu.",
+                    SelectedGroupIds = new List<string> { "G1", "G2", "G8" }
+                },
+                new()
+                {
+                    TemplateName = "Bài đăng BB",
+                    SelectedIdentityId = "page_sample_1",
+                    Content = "Nội dung mẫu cho bài đăng BB (đăng bằng Fanpage).",
+                    SelectedGroupIds = new List<string> { "G1", "G4", "G5" }
+                },
+                new()
+                {
+                    TemplateName = "Bài đăng BC",
+                    SelectedIdentityId = "page_sample_2",
+                    Content = "Nội dung mẫu cho bài đăng BC.",
+                    SelectedGroupIds = new List<string> { "G3", "G6", "G7" }
+                }
+            };
+        }
+    }
+}

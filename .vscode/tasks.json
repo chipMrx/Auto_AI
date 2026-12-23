@@ -1,0 +1,35 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Build FbAutoPoster (Release)",
+      "type": "shell",
+      "command": "dotnet",
+      "args": [
+        "build",
+        "FbAutoPoster/FbAutoPoster.csproj",
+        "-c",
+        "Release"
+      ],
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "problemMatcher": "$msCompile"
+    },
+    {
+      "label": "Run FbAutoPoster (Release)",
+      "type": "shell",
+      "command": "dotnet",
+      "args": [
+        "run",
+        "--project",
+        "FbAutoPoster/FbAutoPoster.csproj",
+        "-c",
+        "Release"
+      ],
+      "group": "none",
+      "problemMatcher": "$msCompile"
+    }
+  ]
+}

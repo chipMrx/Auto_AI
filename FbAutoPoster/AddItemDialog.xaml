@@ -1,0 +1,28 @@
+<Window x:Class="FbAutoPoster.AddItemDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Thêm mục thủ công" Height="220" Width="440"
+        WindowStartupLocation="CenterOwner" ResizeMode="NoResize"
+        Background="#F9FAFB">
+    <Grid Margin="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <TextBlock x:Name="LblName" Grid.Row="0" Text="Tên hiển thị:" FontWeight="SemiBold" Margin="0,0,0,4"/>
+        <TextBox x:Name="TxtName" Grid.Row="1" Height="30" VerticalContentAlignment="Center" Margin="0,0,0,10"/>
+
+        <TextBlock x:Name="LblUrl" Grid.Row="2" Text="Đường dẫn URL Facebook:" FontWeight="SemiBold" Margin="0,0,0,4"/>
+        <TextBox x:Name="TxtUrl" Grid.Row="3" Height="30" VerticalContentAlignment="Center" Margin="0,0,0,14"/>
+
+        <StackPanel Grid.Row="4" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Bottom">
+            <Button Content="Hủy" Width="80" Margin="0,0,8,0" IsCancel="True"/>
+            <Button Content="Thêm" Width="90" IsDefault="True" Click="BtnOk_Click"
+                    Background="#2563EB" Foreground="White" BorderBrush="#2563EB" FontWeight="SemiBold"/>
+        </StackPanel>
+    </Grid>
+</Window>

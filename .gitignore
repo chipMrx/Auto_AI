@@ -1,0 +1,12 @@
+# Build outputs
+bin/
+obj/
+.vs/
+
+# Sensitive local Facebook browser session & user data
+fb_profile/
+**/fb_profile/
+data/
+**/data/
+*.har
+*.zip

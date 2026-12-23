@@ -1,0 +1,1284 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+using FbAutoPoster.Models;
+using Microsoft.Playwright;
+
+namespace FbAutoPoster.Services
+{
+    public class SyncResult
+    {
+        public List<PostingIdentity> Identities { get; set; } = new();
+        public List<FacebookGroupItem> Groups { get; set; } = new();
+    }
+
+    public class FacebookPlaywrightService
+    {
+        private static readonly Regex ComposerTriggerRegex = new(
+            "Bạn viết gì đi|Write something|Tạo bài viết|Create a public post|Bắt đầu thảo luận|Start a discussion",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex PrimaryConfirmButtonRegex = new(
+            @"^(Xác nhận|Xác nhận đăng|Xác nhận và tiếp tục|Tiếp|Tiếp theo|Tiếp tục|Tiếp tục đăng|Tiếp tục với tư cách\b.*|Đã hiểu|Tôi đã hiểu|Hiểu rồi|Đồng ý|Tôi đồng ý|Đồng ý với quy tắc|Đồng ý và tiếp tục|Chấp nhận|Bắt đầu|OK|Okay|Được|Hoàn tất|Xong|Gửi|Confirm|Confirm and continue|Next|Continue|Continue posting|Continue as\b.*|Got it|I understand|Understood|Agree|I agree|Agree to rules|Agree and continue|Accept|Get started|Done|Finish|Submit)$",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex SecondaryDismissButtonRegex = new(
+            @"^(Bỏ qua|Để sau|Không phải bây giờ|Lúc khác|Skip|Not now|Maybe later|Later)$",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex InlineAckButtonRegex = new(
+            @"^(Đã hiểu|Tôi đã hiểu|Hiểu rồi|Got it|I understand|Understood|OK)$",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex ComposerStepNextButtonRegex = new(
+            @"^(Tiếp|Tiếp theo|Tiếp tục|Xác nhận|Next|Continue|Confirm)$",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex PostSubmitConfirmButtonRegex = new(
+            @"^(Xác nhận|Xác nhận đăng|Vẫn đăng|Tiếp tục đăng|Đăng ngay|Tiếp|Tiếp theo|Tiếp tục|Đã hiểu|Tôi đã hiểu|Hiểu rồi|Đồng ý|Tôi đồng ý|Chấp nhận|OK|Okay|Hoàn tất|Xong|Bỏ qua|Để sau|Không phải bây giờ|Confirm|Post anyway|Continue posting|Next|Continue|Got it|I understand|Understood|Agree|Accept|Done|Finish|Skip|Not now)$",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex AgreementCheckboxContextRegex = new(
+            @"quy tắc|đồng ý|xác nhận|chấp nhận|tuân thủ|hiểu|rules|agree|confirm|accept|understand|acknowledge",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex ExcludedDialogAriaRegex = new(
+            @"^(Đoạn chat|Chat with|Messenger|Thông báo|Notifications|Menu|Tài khoản|Account)",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex ExcludedTextboxAriaRegex = new(
+            @"^(Tin nhắn|Message|Viết bình luận|Write a comment|Tìm kiếm|Search)$",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private sealed class DialogButtonCandidate
+        {
+            [JsonPropertyName("index")]
+            public int Index { get; set; }
+
+            [JsonPropertyName("text")]
+            public string Text { get; set; } = string.Empty;
+
+            [JsonPropertyName("ariaLabel")]
+            public string AriaLabel { get; set; } = string.Empty;
+
+            [JsonPropertyName("disabled")]
+            public bool Disabled { get; set; }
+
+            [JsonPropertyName("visible")]
+            public bool Visible { get; set; }
+
+            public string DisplayLabel => !string.IsNullOrWhiteSpace(Text) ? Text : AriaLabel;
+        }
+
+        private sealed class DialogCheckboxCandidate
+        {
+            [JsonPropertyName("index")]
+            public int Index { get; set; }
+
+            [JsonPropertyName("checked")]
+            public bool Checked { get; set; }
+
+            [JsonPropertyName("visible")]
+            public bool Visible { get; set; }
+
+            [JsonPropertyName("contextText")]
+            public string ContextText { get; set; } = string.Empty;
+        }
+
+        private readonly string _profileDir;
+
+        public FacebookPlaywrightService()
+        {
+            _profileDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "fb_profile");
+            Directory.CreateDirectory(_profileDir);
+        }
+
+        public string ProfileDirectory => _profileDir;
+
+        /// <summary>
+        /// Mở trình duyệt với Profile cục bộ để người dùng tự đăng nhập Facebook (hỗ trợ 2FA).
+        /// Phiên đăng nhập sẽ tự động được lưu trong thư mục fb_profile.
+        /// </summary>
+        public async Task OpenForManualLoginAsync(string browserChannel, Action<string> log, CancellationToken ct)
+        {
+            using var playwright = await Playwright.CreateAsync();
+            var context = await LaunchPersistentBrowserAsync(playwright, browserChannel, headless: false, log);
+            bool userClosed = false;
+
+            try
+            {
+                var tcs = new TaskCompletionSource<bool>();
+                context.Close += (_, _) =>
+                {
+                    userClosed = true;
+                    tcs.TrySetResult(true);
+                };
+                using var reg = ct.Register(() => tcs.TrySetCanceled(ct));
+
+                var page = context.Pages.Count > 0 ? context.Pages[0] : await context.NewPageAsync();
+                log("Đang mở Facebook... Hãy đăng nhập tài khoản (và xác nhận 2FA nếu có), sau đó ĐÓNG cửa sổ trình duyệt khi xong.");
+                await page.GotoAsync("https://www.facebook.com/", new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 60000 });
+
+                await tcs.Task;
+                log("Đã lưu phiên đăng nhập cục bộ trong thư mục fb_profile.");
+            }
+            catch (PlaywrightException) when (userClosed)
+            {
+                // Người dùng đóng trình duyệt bằng dấu X — bỏ qua lỗi đóng trùng
+                log("Đã lưu phiên đăng nhập cục bộ trong thư mục fb_profile.");
+            }
+            finally
+            {
+                if (!userClosed)
+                {
+                    try { await context.DisposeAsync(); } catch { }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Quét danh sách Group đã tham gia và các Fanpage đang quản lý từ tài khoản đã đăng nhập.
+        /// </summary>
+        public async Task<SyncResult> SyncGroupsAndIdentitiesAsync(string browserChannel, Action<string> log, CancellationToken ct)
+        {
+            var result = new SyncResult();
+
+            using var playwright = await Playwright.CreateAsync();
+            await using var context = await LaunchPersistentBrowserAsync(playwright, browserChannel, headless: false, log);
+            var page = context.Pages.Count > 0 ? context.Pages[0] : await context.NewPageAsync();
+
+            // 1. Kiểm tra đăng nhập & lấy tên tài khoản hiện tại
+            log("Đang kiểm tra trạng thái đăng nhập Facebook...");
+            await page.GotoAsync("https://www.facebook.com/", new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 60000 });
+            await Task.Delay(2500, ct);
+
+            if (page.Url.Contains("login", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException("Bạn chưa đăng nhập Facebook. Vui lòng bấm nút 'Đăng nhập FB' trước.");
+            }
+
+            string personalName = await TryReadCurrentProfileNameAsync(page) ?? "Tài khoản cá nhân";
+            result.Identities.Add(new PostingIdentity
+            {
+                Id = "acc_personal",
+                Name = personalName,
+                ProfileUrl = "https://www.facebook.com/me",
+                Type = IdentityType.PersonalAccount
+            });
+            log($"Tài khoản hiện tại: {personalName}");
+
+            // 2. Quét danh sách Fanpage đang quản lý
+            log("Đang quét danh sách Fanpage đang quản lý...");
+            try
+            {
+                await page.GotoAsync("https://www.facebook.com/pages/?category=your_pages", new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 60000 });
+                await Task.Delay(3000, ct);
+
+                var pageItems = await page.EvaluateAsync<string[][]>(@"() => {
+                    const found = new Map();
+                    const links = document.querySelectorAll('a[href]');
+                    for (const a of links) {
+                        const href = a.href || '';
+                        const text = (a.innerText || '').trim().split('\n')[0].trim();
+                        if (!text || text.length < 2 || text.length > 100) continue;
+                        if (href.includes('facebook.com/profile.php?id=') ||
+                            (href.includes('facebook.com/') && !href.includes('/pages/') && !href.includes('/groups/') &&
+                             !href.includes('/events/') && !href.includes('/notifications') && !href.includes('/messages') &&
+                             !href.includes('/settings') && !href.includes('/help') && !href.includes('/ads'))) {
+                            const mainContainer = a.closest('[role=""main""]');
+                            if (mainContainer) {
+                                const cleanUrl = href.split('?')[0];
+                                if (!found.has(cleanUrl)) {
+                                    found.set(cleanUrl, text);
+                                }
+                            }
+                        }
+                    }
+                    return Array.from(found.entries());
+                }");
+
+                if (pageItems != null)
+                {
+                    foreach (var row in pageItems)
+                    {
+                        if (row.Length < 2) continue;
+                        string url = row[0];
+                        string name = row[1];
+                        if (string.Equals(name, personalName, StringComparison.OrdinalIgnoreCase)) continue;
+                        if (name.Contains("Tạo Trang", StringComparison.OrdinalIgnoreCase) ||
+                            name.Contains("Create new Page", StringComparison.OrdinalIgnoreCase)) continue;
+
+                        result.Identities.Add(new PostingIdentity
+                        {
+                            Id = $"page_{Math.Abs(url.GetHashCode())}",
+                            Name = name,
+                            ProfileUrl = url,
+                            Type = IdentityType.FanPage
+                        });
+                    }
+                }
+                log($"Tìm thấy {result.Identities.Count - 1} Fanpage.");
+            }
+            catch (Exception ex)
+            {
+                log($"Cảnh báo khi quét Fanpage: {ex.Message} (bạn vẫn có thể thêm Fanpage thủ công).");
+            }
+
+            // 3. Quét danh sách Group đã tham gia
+            log("Đang truy cập danh sách Nhóm đã tham gia (facebook.com/groups/joins/)...");
+            await page.GotoAsync("https://www.facebook.com/groups/joins/", new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 60000 });
+            await Task.Delay(3000, ct);
+
+            // Cuộn trang để tải thêm nhóm
+            for (int i = 0; i < 8; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                await page.Mouse.WheelAsync(0, 2200);
+                await Task.Delay(1200, ct);
+            }
+
+            var rawGroups = await page.EvaluateAsync<string[][]>(@"() => {
+                const map = new Map();
+                const anchors = document.querySelectorAll('a[href*=""/groups/""]');
+                for (const a of anchors) {
+                    const href = a.href || '';
+                    const match = href.match(/https:\/\/www\.facebook\.com\/groups\/([^\/\?\#]+)/i);
+                    if (!match) continue;
+                    const slug = match[1].toLowerCase();
+                    if (['feed', 'discover', 'joins', 'create', 'notifications', 'search'].includes(slug)) continue;
+
+                    const text = (a.innerText || '').trim().split('\n')[0].trim();
+                    if (!text || text.length < 2) continue;
+                    if (text.toLowerCase() === 'xem nhóm' || text.toLowerCase() === 'view group') continue;
+
+                    const normalizedUrl = `https://www.facebook.com/groups/${match[1]}/`;
+                    if (!map.has(slug) || text.length > map.get(slug).name.length) {
+                        map.set(slug, { id: match[1], name: text, url: normalizedUrl });
+                    }
+                }
+                return Array.from(map.values()).map(x => [x.id, x.name, x.url]);
+            }");
+
+            if (rawGroups != null)
+            {
+                foreach (var g in rawGroups)
+                {
+                    if (g.Length < 3) continue;
+                    result.Groups.Add(new FacebookGroupItem
+                    {
+                        GroupId = g[0],
+                        GroupName = g[1],
+                        GroupUrl = g[2]
+                    });
+                }
+            }
+
+            log($"Đồng bộ hoàn tất: {result.Groups.Count} nhóm và {result.Identities.Count} tư cách đăng.");
+            return result;
+        }
+
+        /// <summary>
+        /// Chạy tuần tự đăng bài lên danh sách nhóm đã chọn với khoảng nghỉ ngẫu nhiên.
+        /// </summary>
+        public async Task PostToGroupsAsync(
+            PostingIdentity identity,
+            IReadOnlyList<FacebookGroupItem> targetGroups,
+            string content,
+            IReadOnlyList<string> orderedImagePaths,
+            string browserChannel,
+            int minDelaySeconds,
+            int maxDelaySeconds,
+            bool dryRun,
+            Action<string> log,
+            CancellationToken ct)
+        {
+            var validImages = orderedImagePaths.Where(File.Exists).ToList();
+            if (validImages.Count != orderedImagePaths.Count)
+            {
+                log($"Cảnh báo: Bỏ qua {orderedImagePaths.Count - validImages.Count} ảnh không còn tồn tại trên đĩa.");
+            }
+
+            using var playwright = await Playwright.CreateAsync();
+            await using var context = await LaunchPersistentBrowserAsync(playwright, browserChannel, headless: false, log);
+            var page = context.Pages.Count > 0 ? context.Pages[0] : await context.NewPageAsync();
+
+            log("Đang mở Facebook và kiểm tra tư cách đăng...");
+            await page.GotoAsync("https://www.facebook.com/", new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 60000 });
+            await Task.Delay(2500, ct);
+
+            if (page.Url.Contains("login", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException("Chưa đăng nhập Facebook. Hãy bấm 'Đăng nhập FB' trước.");
+            }
+
+            // Chuyển tư cách đăng (Cá nhân <-> Fanpage)
+            await TrySwitchIdentityAsync(page, identity, log, ct);
+
+            for (int i = 0; i < targetGroups.Count; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                var group = targetGroups[i];
+                group.LastPostStatus = "Đang xử lý...";
+                log($"[{i + 1}/{targetGroups.Count}] Đang vào nhóm: {group.GroupName}");
+
+                try
+                {
+                    await PostSingleGroupAsync(page, group, content, validImages, dryRun, log, ct);
+                    group.LastPostStatus = dryRun ? "Đã điền thử (Dry Run)" : "Đã đăng";
+                    log($"[{i + 1}/{targetGroups.Count}] Thành công: {group.GroupName}");
+                }
+                catch (OperationCanceledException)
+                {
+                    group.LastPostStatus = "Đã hủy";
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    group.LastPostStatus = "Lỗi";
+                    log($"[{i + 1}/{targetGroups.Count}] LỖI tại nhóm '{group.GroupName}': {ex.Message}");
+                }
+
+                // Nghỉ ngẫu nhiên trước khi qua nhóm tiếp theo
+                if (i < targetGroups.Count - 1)
+                {
+                    int minSec = Math.Max(5, minDelaySeconds);
+                    int maxSec = Math.Max(minSec, maxDelaySeconds);
+                    int waitSeconds = Random.Shared.Next(minSec, maxSec + 1);
+                    log($"Đang nghỉ an toàn {waitSeconds} giây trước khi đăng nhóm tiếp theo...");
+
+                    for (int s = waitSeconds; s > 0; s--)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        await Task.Delay(1000, ct);
+                    }
+                }
+            }
+
+            if (dryRun)
+            {
+                log("Chế độ chạy thử (Dry Run) đã hoàn tất. Giữ cửa sổ mở 10 giây để bạn kiểm tra...");
+                await Task.Delay(10000, ct);
+            }
+        }
+
+        private async Task PostSingleGroupAsync(
+            IPage page,
+            FacebookGroupItem group,
+            string content,
+            IReadOnlyList<string> orderedImages,
+            bool dryRun,
+            Action<string> log,
+            CancellationToken ct)
+        {
+            await page.GotoAsync(group.GroupUrl, new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 60000 });
+            await Task.Delay(3000, ct);
+
+            // 0. Nếu vừa vào nhóm đã hiện popup quy tắc / xác nhận (chưa bấm tạo bài viết) thì xử lý trước
+            await DismissPreComposerModalsAsync(page, log, ct);
+
+            // 1. Tìm nút mở khung tạo bài viết
+            bool opened = await TryClickComposerTriggerAsync(page);
+            if (!opened)
+            {
+                throw new Exception("Không tìm thấy khung tạo bài viết (có thể tài khoản/Fanpage chưa tham gia nhóm hoặc bị hạn chế đăng).");
+            }
+
+            // 2. Xử lý các bước xác thực/xác nhận của nhóm (Xác nhận, Tiếp, Đã hiểu, Đồng ý quy tắc...) cho đến khi hiện khung nhập bài
+            var (dialog, initialTextbox) = await WaitForComposerHandlingVerificationAsync(page, log, ct);
+
+            // 3. Tải hình ảnh theo ĐÚNG THỨ TỰ đã kéo thả
+            if (orderedImages.Count > 0)
+            {
+                log($"Đang tải {orderedImages.Count} hình ảnh (#1 -> #{orderedImages.Count})...");
+
+                var fileInput = await FindImageFileInputAsync(dialog, page);
+
+                if (fileInput == null)
+                {
+                    var photoBtn = dialog
+                        .Locator("[aria-label='Ảnh/video'], [aria-label='Photo/video'], [aria-label='Thêm ảnh/video'], [aria-label='Add photos/videos']")
+                        .Or(dialog.Locator("[role='button'], button")
+                            .Filter(new LocatorFilterOptions
+                            {
+                                HasTextRegex = new Regex("Ảnh/video|Photo/video|Thêm ảnh|Add photos", RegexOptions.IgnoreCase)
+                            }))
+                        .First;
+
+                    if (await photoBtn.CountAsync() > 0 && await photoBtn.IsVisibleAsync())
+                    {
+                        await photoBtn.ClickAsync();
+                        await Task.Delay(1200, ct);
+                        fileInput = await FindImageFileInputAsync(dialog, page);
+                    }
+                }
+
+                if (fileInput == null)
+                    throw new Exception("Không tìm thấy input[type='file'] cả trong modal lẫn trên trang hiện tại.");
+
+                await fileInput.SetInputFilesAsync(orderedImages.ToArray());
+
+                var editorInDialog = await FindComposerTextboxInDialogAsync(dialog);
+                if (editorInDialog != null)
+                    await editorInDialog.ClickAsync();
+
+                int waitUploadMs = Math.Min(25000, 2500 + orderedImages.Count * 1000);
+                await Task.Delay(waitUploadMs, ct);
+            }
+
+            // 4. Nhập nội dung bài viết (giữ nguyên xuống dòng)
+            log($"Nhập nội dung dài {content.Length} ký tự");
+            if (!string.IsNullOrWhiteSpace(content))
+            {
+                // Tìm lại dialog & textbox sau khi upload ảnh (phòng trường hợp DOM render lại)
+                dialog = await GetComposerDialogAsync(page) ?? dialog;
+                ILocator? textbox = await FindComposerTextboxInDialogAsync(dialog) ?? initialTextbox;
+
+                if (textbox == null || !await textbox.IsVisibleAsync())
+                {
+                    var textboxCandidates = new[]
+                    {
+                        dialog.Locator("[data-lexical-editor='true'][role='textbox']").Last,
+                        dialog.Locator("[role='textbox'][contenteditable='true']").Last,
+                        page.Locator("[role='main'] [data-lexical-editor='true'][role='textbox']").Last
+                    };
+
+                    textbox = null;
+                    foreach (var candidate in textboxCandidates)
+                    {
+                        try
+                        {
+                            await candidate.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible, Timeout = 5000 });
+                            textbox = candidate;
+                            break;
+                        }
+                        catch
+                        {
+                            // Thử selector kế tiếp
+                        }
+                    }
+                }
+
+                if (textbox == null)
+                {
+                    log("Không tìm thấy ô nhập nội dung (có thể nhóm yêu cầu duyệt/chọn chủ đề hoặc chặn đăng bằng Fanpage)");
+                    throw new Exception("Không tìm thấy ô nhập nội dung (có thể nhóm yêu cầu duyệt/chọn chủ đề hoặc chặn đăng bằng Fanpage).");
+                }
+
+                // Đảm bảo focus đúng vào ô nhập nội dung trước khi gõ (đặc biệt khi không có ảnh hoặc vừa bấm qua bước xác nhận)
+                await textbox.ScrollIntoViewIfNeededAsync();
+                await textbox.ClickAsync();
+                await Task.Delay(300, ct);
+
+                string[] lines = content.Replace("\r\n", "\n").Split('\n');
+                for (int idx = 0; idx < lines.Length; idx++)
+                {
+                    string textContent = lines[idx];
+                    if (!string.IsNullOrEmpty(textContent))
+                    {
+                        log($"Dòng {idx}: {textContent}");
+                        await page.Keyboard.TypeAsync(textContent, new KeyboardTypeOptions { Delay = 20 });
+                    }
+
+                    if (idx < lines.Length - 1)
+                    {
+                        await page.Keyboard.DownAsync("Shift");
+                        await page.Keyboard.PressAsync("Enter");
+                        await page.Keyboard.UpAsync("Shift");
+                    }
+                }
+                await Task.Delay(8000, ct);
+            }
+
+            // 5. Bấm nút Đăng (nếu không phải chế độ Dry Run)
+            if (dryRun)
+            {
+                log("[Dry Run] Đã điền nội dung và ảnh, bỏ qua bước bấm nút Đăng.");
+                return;
+            }
+
+            // Tìm đúng dialog chứa khung đăng (ưu tiên dialog có textbox)
+            var activeDialog = await GetComposerDialogAsync(page) ?? dialog;
+
+            // Một số nhóm có thêm bước trung gian ("Tiếp" / "Tiếp tục" / "Xác nhận") trước khi hiện nút "Đăng"
+            ILocator? postButton = null;
+            for (int step = 0; step < 3; step++)
+            {
+                ct.ThrowIfCancellationRequested();
+                activeDialog = await GetComposerDialogAsync(page) ?? await GetTopVisibleDialogAsync(page) ?? dialog;
+
+                var candidatePostBtn = BuildPostButtonLocator(activeDialog);
+                try
+                {
+                    await candidatePostBtn.WaitForAsync(new LocatorWaitForOptions
+                    {
+                        State = WaitForSelectorState.Visible,
+                        Timeout = step == 0 ? 8000 : 6000
+                    });
+                    postButton = candidatePostBtn;
+                    break;
+                }
+                catch
+                {
+                    // Chưa thấy nút Đăng -> kiểm tra xem có nút chuyển bước ("Tiếp" / "Tiếp tục" / "Xác nhận") không
+                    var stepClicked = await TryClickDialogButtonAsync(activeDialog, ComposerStepNextButtonRegex, ct);
+                    if (stepClicked != null)
+                    {
+                        log($"Đã bấm nút chuyển bước '{stepClicked}' trước khi đăng bài...");
+                        await Task.Delay(1500, ct);
+                        continue;
+                    }
+                    break;
+                }
+            }
+
+            if (postButton == null)
+            {
+                var dump = await DumpDialogButtonsAsync(activeDialog);
+                throw new Exception("Không tìm thấy nút Đăng. Các nút trong dialog: " + string.Join(" | ", dump.Take(25)));
+            }
+
+            await postButton.ScrollIntoViewIfNeededAsync();
+            await postButton.ClickAsync();
+            log("Đã bấm nút Đăng, đang chờ phản hồi từ Facebook...");
+
+            // 6. Xử lý các hộp thoại xác nhận / thông báo xuất hiện SAU khi bấm Đăng (nếu có)
+            await HandlePostSubmitConfirmationDialogsAsync(page, log, ct);
+        }
+
+        private static ILocator BuildPostButtonLocator(ILocator activeDialog)
+        {
+            return activeDialog
+                .Locator("[aria-label='Đăng']:not([aria-disabled='true']), [aria-label='Post']:not([aria-disabled='true']), [aria-label='Đăng bài']:not([aria-disabled='true']), [aria-label='Gửi']:not([aria-disabled='true'])")
+                .Or(activeDialog.Locator("[role='button']:not([aria-disabled='true']), button:not([disabled])")
+                    .Filter(new LocatorFilterOptions
+                    {
+                        HasTextRegex = new Regex("^(Đăng|Đăng bài|Đăng lên nhóm|Gửi|Gửi duyệt|Gửi bài|Post|Submit)$", RegexOptions.IgnoreCase)
+                    }))
+                .Last;
+        }
+
+        private static async Task<bool> TryClickComposerTriggerAsync(IPage page)
+        {
+            var composerTriggers = new[]
+            {
+                page.GetByRole(AriaRole.Button, new() { NameRegex = ComposerTriggerRegex }),
+                page.Locator("[role='main'] [role='button'], [role='main'] span")
+                    .Filter(new LocatorFilterOptions { HasTextRegex = ComposerTriggerRegex })
+            };
+
+            foreach (var trigger in composerTriggers)
+            {
+                try
+                {
+                    if (await trigger.CountAsync() > 0 && await trigger.First.IsVisibleAsync())
+                    {
+                        await trigger.First.ScrollIntoViewIfNeededAsync();
+                        await trigger.First.ClickAsync();
+                        return true;
+                    }
+                }
+                catch
+                {
+                    // Thử trigger kế tiếp
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Nếu vừa vào trang nhóm đã có popup chào mừng/quy tắc/xác nhận che màn hình thì tự bấm qua trước khi mở khung đăng.
+        /// </summary>
+        private static async Task DismissPreComposerModalsAsync(IPage page, Action<string> log, CancellationToken ct)
+        {
+            for (int step = 0; step < 5; step++)
+            {
+                ct.ThrowIfCancellationRequested();
+                var topDialog = await GetTopVisibleDialogAsync(page);
+                if (topDialog == null) return;
+
+                if (await FindComposerTextboxInDialogAsync(topDialog) != null)
+                    return;
+
+                string? clicked = await TryAdvanceVerificationDialogAsync(topDialog, allowSecondaryDismiss: true, log, ct);
+                if (clicked == null) return;
+
+                log($"Phát hiện hộp thoại xác nhận khi vào nhóm — đã bấm '{clicked}' (bước {step + 1}).");
+                await Task.Delay(1200, ct);
+            }
+        }
+
+        /// <summary>
+        /// Lặp xử lý các bước xác thực/xác nhận của nhóm (tick đồng ý quy tắc, bấm Xác nhận / Tiếp / Tiếp tục / Đã hiểu / OK...)
+        /// cho đến khi khung nhập nội dung bài viết thực sự sẵn sàng.
+        /// </summary>
+        private static async Task<(ILocator ComposerDialog, ILocator Textbox)> WaitForComposerHandlingVerificationAsync(
+            IPage page,
+            Action<string> log,
+            CancellationToken ct)
+        {
+            // Chờ hộp thoại đầu tiên xuất hiện (tối đa 6 giây)
+            ILocator? firstDialog = null;
+            for (int wait = 0; wait < 12; wait++)
+            {
+                ct.ThrowIfCancellationRequested();
+                firstDialog = await GetTopVisibleDialogAsync(page);
+                if (firstDialog != null) break;
+                await Task.Delay(500, ct);
+            }
+
+            // Chờ ngắn để React mount xong nội dung modal (hoặc overlay xác nhận đè lên trên)
+            await Task.Delay(1200, ct);
+
+            const int maxSteps = 12;
+            int verificationSteps = 0;
+            int reopenAttempts = 0;
+            int idleRetries = 0;
+            string? lastClickSignature = null;
+            int sameSignatureCount = 0;
+
+            for (int step = 0; step < maxSteps; step++)
+            {
+                ct.ThrowIfCancellationRequested();
+
+                var topDialog = await GetTopVisibleDialogAsync(page);
+                if (topDialog == null)
+                {
+                    // Một số nhóm sau khi bấm Xác nhận/Đã hiểu sẽ đóng hẳn modal và quay về trang nhóm -> cần bấm mở khung tạo bài viết lại
+                    if (reopenAttempts < 2)
+                    {
+                        reopenAttempts++;
+                        if (verificationSteps > 0)
+                        {
+                            log("Hộp thoại xác thực đã đóng — đang bấm mở lại khung tạo bài viết...");
+                        }
+
+                        if (await TryClickComposerTriggerAsync(page))
+                        {
+                            await Task.Delay(1800, ct);
+                            idleRetries = 0;
+                            continue;
+                        }
+                    }
+
+                    if (idleRetries < 3)
+                    {
+                        idleRetries++;
+                        await Task.Delay(1000, ct);
+                        continue;
+                    }
+
+                    throw new Exception("Hộp thoại tạo bài viết không xuất hiện sau khi xử lý bước xác thực.");
+                }
+
+                // Kiểm tra xem dialog trên cùng đã là khung soạn bài viết chưa
+                var textbox = await FindComposerTextboxInDialogAsync(topDialog);
+                if (textbox != null)
+                {
+                    // Nếu ngay trong khung đăng bài có banner/tooltip "Đã hiểu" / "Got it" thì bấm đóng luôn
+                    var inlineAck = await TryClickDialogButtonAsync(topDialog, InlineAckButtonRegex, ct);
+                    if (inlineAck != null)
+                    {
+                        log($"Đã bấm nút thông báo '{inlineAck}' trên khung tạo bài viết.");
+                        await Task.Delay(1000, ct);
+                        continue;
+                    }
+
+                    // Kiểm tra lại textbox vẫn visible trên dialog hiện tại
+                    var confirmedTextbox = await FindComposerTextboxInDialogAsync(topDialog);
+                    if (confirmedTextbox != null)
+                    {
+                        return (topDialog, confirmedTextbox);
+                    }
+                }
+
+                // Dialog trên cùng CHƯA có ô nhập bài -> ưu tiên kiểm tra xem có nút xác thực/xác nhận cần bấm không
+                string dialogFingerprint = await GetDialogFingerprintAsync(topDialog);
+                string? clickedLabel = await TryAdvanceVerificationDialogAsync(topDialog, allowSecondaryDismiss: true, log, ct);
+
+                if (clickedLabel != null)
+                {
+                    string clickSig = $"{clickedLabel}||{dialogFingerprint}";
+                    if (string.Equals(clickSig, lastClickSignature, StringComparison.Ordinal))
+                    {
+                        sameSignatureCount++;
+                        if (sameSignatureCount >= 2)
+                        {
+                            var dump = await DumpDialogButtonsAsync(topDialog);
+                            throw new Exception($"Đã bấm nút '{clickedLabel}' nhưng hộp thoại xác thực không chuyển bước (có thể nhóm yêu cầu thao tác thủ công). Các nút hiện có: {string.Join(" | ", dump.Take(20))}");
+                        }
+                    }
+                    else
+                    {
+                        lastClickSignature = clickSig;
+                        sameSignatureCount = 0;
+                    }
+
+                    verificationSteps++;
+                    idleRetries = 0;
+                    log($"Nhóm yêu cầu xác thực/xác nhận — đã bấm nút '{clickedLabel}' (bước {verificationSteps})...");
+                    await Task.Delay(1500, ct);
+                    continue;
+                }
+
+                // Nếu dialog trên cùng không có nút xác nhận nào (vd: thanh header/popup phụ của Facebook),
+                // kiểm tra xem khung soạn bài viết thực sự đã mở sẵn chưa
+                var existingComposer = await GetComposerDialogAsync(page);
+                if (existingComposer != null)
+                {
+                    var existingInlineAck = await TryClickDialogButtonAsync(existingComposer, InlineAckButtonRegex, ct);
+                    if (existingInlineAck != null)
+                    {
+                        log($"Đã bấm nút thông báo '{existingInlineAck}' trên khung tạo bài viết.");
+                        await Task.Delay(1000, ct);
+                        continue;
+                    }
+
+                    var existingTextbox = await FindComposerTextboxInDialogAsync(existingComposer);
+                    if (existingTextbox != null)
+                    {
+                        return (existingComposer, existingTextbox);
+                    }
+                }
+
+                // Chưa thấy nút xác nhận lẫn ô nhập bài -> có thể modal đang tải nội dung
+                idleRetries++;
+                if (idleRetries <= 4)
+                {
+                    await Task.Delay(1000, ct);
+                    continue;
+                }
+
+                var buttonsDump = await DumpDialogButtonsAsync(topDialog);
+                throw new Exception("Nhóm hiển thị hộp thoại xác thực không tự xử lý được trước khi mở khung đăng bài. Các nút đang hiển thị: " + string.Join(" | ", buttonsDump.Take(20)));
+            }
+
+            var finalDialog = await GetTopVisibleDialogAsync(page);
+            if (finalDialog != null)
+            {
+                var tb = await FindComposerTextboxInDialogAsync(finalDialog);
+                if (tb != null) return (finalDialog, tb);
+
+                var dump = await DumpDialogButtonsAsync(finalDialog);
+                throw new Exception("Đã vượt quá số bước xác thực tối đa nhưng vẫn chưa đến được khung đăng bài. Các nút đang hiển thị: " + string.Join(" | ", dump.Take(20)));
+            }
+
+            throw new Exception("Không mở được khung tạo bài viết sau khi xử lý xác thực nhóm.");
+        }
+
+        /// <summary>
+        /// Xử lý các hộp thoại xác nhận/thông báo xuất hiện SAU khi bấm nút Đăng (ví dụ: Xác nhận, Vẫn đăng, Tiếp, Đã hiểu...).
+        /// </summary>
+        private static async Task HandlePostSubmitConfirmationDialogsAsync(IPage page, Action<string> log, CancellationToken ct)
+        {
+            // Chờ phản hồi ban đầu từ Facebook
+            await Task.Delay(2500, ct);
+
+            for (int step = 0; step < 4; step++)
+            {
+                ct.ThrowIfCancellationRequested();
+                var topDialog = await GetTopVisibleDialogAsync(page);
+                if (topDialog == null)
+                {
+                    return;
+                }
+
+                // Nếu dialog vẫn đang là khung soạn bài đang gửi (có ô textbox), chờ thêm một nhịp xem nó đóng hay hiện modal mới
+                if (await FindComposerTextboxInDialogAsync(topDialog) != null)
+                {
+                    await Task.Delay(1500, ct);
+                    continue;
+                }
+
+                // Tick checkbox đồng ý nếu modal sau khi đăng yêu cầu
+                await CheckAndTickAgreementCheckboxesAsync(topDialog, forceTickAllUnchecked: false, log, ct);
+
+                var clicked = await TryClickDialogButtonAsync(topDialog, PostSubmitConfirmButtonRegex, ct);
+                if (clicked == null)
+                {
+                    // Nếu nút bị disable do chưa tích checkbox thì thử tích rồi bấm lại
+                    if (await HasDisabledMatchingButtonAsync(topDialog, PostSubmitConfirmButtonRegex))
+                    {
+                        bool ticked = await CheckAndTickAgreementCheckboxesAsync(topDialog, forceTickAllUnchecked: true, log, ct);
+                        if (ticked)
+                        {
+                            await Task.Delay(500, ct);
+                            clicked = await TryClickDialogButtonAsync(topDialog, PostSubmitConfirmButtonRegex, ct);
+                        }
+                    }
+                }
+
+                if (clicked == null)
+                {
+                    return;
+                }
+
+                log($"Đã bấm nút xác nhận sau khi đăng: '{clicked}'...");
+                await Task.Delay(1800, ct);
+            }
+        }
+
+        /// <summary>
+        /// Thử xử lý 1 bước trong hộp thoại xác thực/quy tắc: tích checkbox đồng ý nếu cần, sau đó bấm nút xác nhận/tiếp/đã hiểu.
+        /// </summary>
+        private static async Task<string?> TryAdvanceVerificationDialogAsync(
+            ILocator dialog,
+            bool allowSecondaryDismiss,
+            Action<string> log,
+            CancellationToken ct)
+        {
+            // 1. Nếu có checkbox quy tắc/đồng ý rõ ràng thì tích trước
+            bool tickedByContext = await CheckAndTickAgreementCheckboxesAsync(dialog, forceTickAllUnchecked: false, log, ct);
+            if (tickedByContext)
+            {
+                await Task.Delay(400, ct);
+            }
+
+            // 2. Thử tìm & bấm nút xác nhận chính (đang enabled)
+            string? clicked = await TryClickDialogButtonAsync(dialog, PrimaryConfirmButtonRegex, ct);
+            if (clicked != null)
+            {
+                return clicked;
+            }
+
+            // 3. Nếu nút xác nhận chính đang bị vô hiệu hóa -> thử tích toàn bộ checkbox chưa chọn trong dialog xác thực rồi bấm lại
+            if (await HasDisabledMatchingButtonAsync(dialog, PrimaryConfirmButtonRegex))
+            {
+                bool tickedAny = await CheckAndTickAgreementCheckboxesAsync(dialog, forceTickAllUnchecked: true, log, ct);
+                if (tickedAny)
+                {
+                    await Task.Delay(500, ct);
+                    clicked = await TryClickDialogButtonAsync(dialog, PrimaryConfirmButtonRegex, ct);
+                    if (clicked != null)
+                    {
+                        return clicked;
+                    }
+                }
+            }
+
+            // 4. Fallback: nút bỏ qua / để sau (khi không có nút xác nhận chính)
+            if (allowSecondaryDismiss)
+            {
+                clicked = await TryClickDialogButtonAsync(dialog, SecondaryDismissButtonRegex, ct);
+                if (clicked != null)
+                {
+                    return clicked;
+                }
+            }
+
+            return null;
+        }
+
+        private static async Task<ILocator?> GetTopVisibleDialogAsync(IPage page)
+        {
+            // Lấy các dialog top-level đang hiển thị, bỏ qua dialog con lồng bên trong (vd: thanh header 'Tạo bài viết' của Facebook)
+            int[]? visibleTopLevelIndices;
+            try
+            {
+                visibleTopLevelIndices = await page.EvaluateAsync<int[]>(@"() => {
+                    const all = Array.from(document.querySelectorAll('[role=""dialog""], [role=""alertdialog""]'));
+                    const excludedAria = /^(Đoạn chat|Chat with|Messenger|Thông báo|Notifications|Menu|Tài khoản|Account)/i;
+                    const isVisible = el => {
+                        const r = el.getBoundingClientRect();
+                        const s = window.getComputedStyle(el);
+                        return r.width > 50 && r.height > 50 &&
+                               s.visibility !== 'hidden' &&
+                               s.display !== 'none' &&
+                               parseFloat(s.opacity || '1') > 0;
+                    };
+                    const result = [];
+                    for (let i = 0; i < all.length; i++) {
+                        const d = all[i];
+                        if (!isVisible(d)) continue;
+                        const aria = (d.getAttribute('aria-label') || '').trim();
+                        if (aria && excludedAria.test(aria)) continue;
+
+                        let parent = d.parentElement;
+                        let nestedInVisibleDialog = false;
+                        while (parent) {
+                            const role = parent.getAttribute && parent.getAttribute('role');
+                            if ((role === 'dialog' || role === 'alertdialog') && isVisible(parent)) {
+                                nestedInVisibleDialog = true;
+                                break;
+                            }
+                            parent = parent.parentElement;
+                        }
+                        if (nestedInVisibleDialog) continue;
+
+                        result.push(i);
+                    }
+                    return result;
+                }");
+            }
+            catch
+            {
+                return null;
+            }
+
+            if (visibleTopLevelIndices == null || visibleTopLevelIndices.Length == 0)
+                return null;
+
+            var dialogs = page.Locator("[role='dialog'], [role='alertdialog']");
+            return dialogs.Nth(visibleTopLevelIndices[^1]);
+        }
+
+        private static async Task<ILocator?> GetComposerDialogAsync(IPage page)
+        {
+            var dialogs = page.Locator("[role='dialog']");
+            int count = await dialogs.CountAsync();
+            for (int i = count - 1; i >= 0; i--)
+            {
+                var d = dialogs.Nth(i);
+                try
+                {
+                    if (!await d.IsVisibleAsync()) continue;
+                    string aria = (await d.GetAttributeAsync("aria-label")) ?? string.Empty;
+                    if (!string.IsNullOrEmpty(aria) && ExcludedDialogAriaRegex.IsMatch(aria))
+                        continue;
+
+                    if (await FindComposerTextboxInDialogAsync(d) != null)
+                        return d;
+                }
+                catch
+                {
+                    // Bỏ qua nếu DOM thay đổi
+                }
+            }
+
+            return null;
+        }
+
+        private static async Task<ILocator?> FindComposerTextboxInDialogAsync(ILocator dialog)
+        {
+            var candidates = dialog.Locator("[data-lexical-editor='true'][role='textbox'], [role='textbox'][contenteditable='true']");
+            int count = await candidates.CountAsync();
+            for (int i = count - 1; i >= 0; i--)
+            {
+                var tb = candidates.Nth(i);
+                try
+                {
+                    if (!await tb.IsVisibleAsync()) continue;
+                    string aria = (await tb.GetAttributeAsync("aria-label")) ?? string.Empty;
+                    if (!string.IsNullOrEmpty(aria) && ExcludedTextboxAriaRegex.IsMatch(aria))
+                        continue;
+
+                    var box = await tb.BoundingBoxAsync();
+                    if (box != null && box.Width > 50 && box.Height > 15)
+                    {
+                        return tb;
+                    }
+                }
+                catch
+                {
+                    // Bỏ qua nếu element vừa thay đổi
+                }
+            }
+
+            return null;
+        }
+
+        private static async Task<DialogButtonCandidate[]> GetDialogButtonsAsync(ILocator dialog)
+        {
+            try
+            {
+                var buttons = await dialog.EvaluateAsync<DialogButtonCandidate[]>(@"el => {
+                    const nodes = Array.from(el.querySelectorAll('[role=""button""], button'));
+                    return nodes.map((b, idx) => {
+                        const rect = b.getBoundingClientRect();
+                        const style = window.getComputedStyle(b);
+                        const visible = rect.width > 0 && rect.height > 0 &&
+                                        style.visibility !== 'hidden' &&
+                                        style.display !== 'none' &&
+                                        parseFloat(style.opacity || '1') > 0;
+                        const text = (b.innerText || '').trim().replace(/\s+/g, ' ');
+                        const ariaLabel = (b.getAttribute('aria-label') || '').trim().replace(/\s+/g, ' ');
+                        const disabled = b.getAttribute('aria-disabled') === 'true' ||
+                                         b.hasAttribute('disabled') ||
+                                         Boolean(b.disabled);
+                        return { index: idx, text, ariaLabel, disabled, visible };
+                    });
+                }");
+                return buttons ?? Array.Empty<DialogButtonCandidate>();
+            }
+            catch
+            {
+                return Array.Empty<DialogButtonCandidate>();
+            }
+        }
+
+        private static bool MatchesButtonPattern(DialogButtonCandidate btn, Regex pattern)
+        {
+            if (!string.IsNullOrEmpty(btn.Text) && btn.Text.Length <= 80 && pattern.IsMatch(btn.Text))
+                return true;
+            if (!string.IsNullOrEmpty(btn.AriaLabel) && btn.AriaLabel.Length <= 80 && pattern.IsMatch(btn.AriaLabel))
+                return true;
+            return false;
+        }
+
+        private static async Task<bool> HasDisabledMatchingButtonAsync(ILocator dialog, Regex pattern)
+        {
+            var buttons = await GetDialogButtonsAsync(dialog);
+            return buttons.Any(b => b.Visible && b.Disabled && MatchesButtonPattern(b, pattern));
+        }
+
+        private static async Task<string?> TryClickDialogButtonAsync(ILocator dialog, Regex pattern, CancellationToken ct)
+        {
+            var buttons = await GetDialogButtonsAsync(dialog);
+            // Quét từ cuối lên đầu vì nút hành động chính trong modal Facebook thường nằm ở góc dưới bên phải (cuối DOM)
+            for (int i = buttons.Length - 1; i >= 0; i--)
+            {
+                ct.ThrowIfCancellationRequested();
+                var candidate = buttons[i];
+                if (!candidate.Visible || candidate.Disabled) continue;
+                if (!MatchesButtonPattern(candidate, pattern)) continue;
+
+                var locator = dialog.Locator("[role='button'], button").Nth(candidate.Index);
+                try
+                {
+                    await locator.ScrollIntoViewIfNeededAsync(new LocatorScrollIntoViewIfNeededOptions { Timeout = 3000 });
+                    await locator.ClickAsync(new LocatorClickOptions { Timeout = 5000 });
+                    return candidate.DisplayLabel;
+                }
+                catch
+                {
+                    // Thử fallback force click nếu có lớp phủ trang trí nhẹ
+                    try
+                    {
+                        await locator.ClickAsync(new LocatorClickOptions { Force = true, Timeout = 3000 });
+                        return candidate.DisplayLabel;
+                    }
+                    catch
+                    {
+                        // Thử nút khớp kế tiếp nếu có
+                    }
+                }
+            }
+
+            return null;
+        }
+
+        private static async Task<bool> CheckAndTickAgreementCheckboxesAsync(
+            ILocator dialog,
+            bool forceTickAllUnchecked,
+            Action<string> log,
+            CancellationToken ct)
+        {
+            DialogCheckboxCandidate[] checkboxes;
+            try
+            {
+                checkboxes = await dialog.EvaluateAsync<DialogCheckboxCandidate[]>(@"el => {
+                    const nodes = Array.from(el.querySelectorAll('input[type=""checkbox""], [role=""checkbox""]'));
+                    return nodes.map((cb, idx) => {
+                        const isInput = cb.tagName === 'INPUT';
+                        const checked = isInput ? Boolean(cb.checked) : cb.getAttribute('aria-checked') === 'true';
+                        const rect = cb.getBoundingClientRect();
+                        const parentRect = cb.parentElement ? cb.parentElement.getBoundingClientRect() : rect;
+                        const visible = (rect.width > 0 && rect.height > 0) || (parentRect.width > 0 && parentRect.height > 0);
+                        const container = cb.closest('label') || (cb.parentElement && cb.parentElement.parentElement) || cb.parentElement || cb;
+                        const contextText = ((container.innerText || '') + ' ' + (cb.getAttribute('aria-label') || '')).trim().replace(/\s+/g, ' ').slice(0, 250);
+                        return { index: idx, checked, visible, contextText };
+                    });
+                }") ?? Array.Empty<DialogCheckboxCandidate>();
+            }
+            catch
+            {
+                return false;
+            }
+
+            bool tickedAny = false;
+            var allCheckboxLocators = dialog.Locator("input[type='checkbox'], [role='checkbox']");
+
+            foreach (var cb in checkboxes)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (!cb.Visible || cb.Checked) continue;
+
+                bool shouldTick = forceTickAllUnchecked || AgreementCheckboxContextRegex.IsMatch(cb.ContextText);
+                if (!shouldTick) continue;
+
+                var cbLocator = allCheckboxLocators.Nth(cb.Index);
+                try
+                {
+                    await cbLocator.ScrollIntoViewIfNeededAsync(new LocatorScrollIntoViewIfNeededOptions { Timeout = 3000 });
+                    await cbLocator.ClickAsync(new LocatorClickOptions { Force = true, Timeout = 3000 });
+                    tickedAny = true;
+                    log("Đã tích chọn ô xác nhận điều khoản/quy tắc nhóm.");
+                    await Task.Delay(250, ct);
+                }
+                catch
+                {
+                    // Fallback click qua JS nếu input ẩn bên dưới label tùy biến
+                    try
+                    {
+                        await cbLocator.EvaluateAsync("el => el.click()");
+                        tickedAny = true;
+                        log("Đã tích chọn ô xác nhận điều khoản/quy tắc nhóm.");
+                        await Task.Delay(250, ct);
+                    }
+                    catch
+                    {
+                        // Bỏ qua nếu không thể tương tác
+                    }
+                }
+            }
+
+            return tickedAny;
+        }
+
+        private static async Task<string> GetDialogFingerprintAsync(ILocator dialog)
+        {
+            try
+            {
+                return await dialog.EvaluateAsync<string>(@"el => (el.innerText || '').trim().replace(/\s+/g, ' ').slice(0, 200)");
+            }
+            catch
+            {
+                return string.Empty;
+            }
+        }
+
+        private static async Task<string[]> DumpDialogButtonsAsync(ILocator dialog)
+        {
+            try
+            {
+                return await dialog.EvaluateAsync<string[]>(@"el => {
+                    const btns = el.querySelectorAll('[role=""button""], button');
+                    return Array.from(btns).map(b => {
+                        const t = (b.innerText || '').trim().replace(/\s+/g, ' ');
+                        const a = b.getAttribute('aria-label') || '';
+                        const d = b.getAttribute('aria-disabled') || '';
+                        return `[text='${t}', aria='${a}', disabled='${d}']`;
+                    }).filter(s => s !== ""[text='', aria='', disabled='']"");
+                }") ?? Array.Empty<string>();
+            }
+            catch
+            {
+                return Array.Empty<string>();
+            }
+        }
+
+
+        private static async Task<ILocator?> FindImageFileInputAsync(ILocator dialog, IPage page)
+        {
+            var candidates = new[]
+            {
+                dialog.Locator("input[type='file'][accept*='image']"),
+                dialog.Locator("input[type='file']"),
+                page.Locator("input[type='file'][accept*='image']"),
+                page.Locator("input[type='file']")
+            };
+
+            foreach (var locator in candidates)
+            {
+                int count = await locator.CountAsync();
+                if (count > 0)
+                    return locator.Nth(count - 1);
+            }
+
+            return null;
+        }
+        private async Task TrySwitchIdentityAsync(IPage page, PostingIdentity target, Action<string> log, CancellationToken ct)
+        {
+            string? currentName = await TryReadCurrentProfileNameAsync(page);
+            if (!string.IsNullOrEmpty(currentName) &&
+                currentName.Equals(target.Name, StringComparison.OrdinalIgnoreCase))
+            {
+                log($"Đang ở đúng tư cách: {target.DisplayName}");
+                return;
+            }
+
+            log($"Đang thử chuyển sang tư cách: {target.DisplayName}...");
+            try
+            {
+                var profileMenuBtn = page.Locator("[aria-label='Trang cá nhân của bạn'], [aria-label='Your profile'], [aria-label='Tài khoản'], [aria-label='Account']").First;
+                if (await profileMenuBtn.CountAsync() == 0)
+                {
+                    log("Không tìm thấy nút menu tài khoản góc phải — giữ nguyên tư cách hiện tại.");
+                    return;
+                }
+
+                await profileMenuBtn.ClickAsync();
+                await Task.Delay(5000, ct);
+
+                // Thử bấm "Xem tất cả trang cá nhân" / "See all profiles" nếu có
+                var seeAllBtn = page.GetByRole(AriaRole.Button, new() { NameRegex = new Regex("Xem tất cả trang cá nhân|See all profiles", RegexOptions.IgnoreCase) }).First;
+                if (await seeAllBtn.CountAsync() > 0 && await seeAllBtn.IsVisibleAsync())
+                {
+                    await seeAllBtn.ClickAsync();
+                    await Task.Delay(1500, ct);
+                }
+
+                var targetOption = page.GetByText(target.Name, new() { Exact = false }).First;
+                if (await targetOption.CountAsync() > 0 && await targetOption.IsVisibleAsync())
+                {
+                    await targetOption.ClickAsync();
+                    log($"Đã chọn chuyển sang '{target.Name}', đang chờ tải lại trang...");
+                    await Task.Delay(5000, ct);
+                }
+                else
+                {
+                    // Đóng menu nếu không tìm thấy
+                    await page.Keyboard.PressAsync("Escape");
+                    log($"Không tìm thấy '{target.Name}' trong danh sách chuyển nhanh — vui lòng kiểm tra lại tên chính xác.");
+                }
+            }
+            catch (Exception ex)
+            {
+                log($"Cảnh báo khi chuyển tư cách: {ex.Message}");
+            }
+        }
+
+        private static async Task<string?> TryReadCurrentProfileNameAsync(IPage page)
+        {
+            try
+            {
+                return await page.EvaluateAsync<string?>(@"() => {
+                    const img = document.querySelector('svg[aria-label=""Trang cá nhân của bạn""] image, [aria-label=""Your profile""]');
+                    const link = document.querySelector('a[href*=""facebook.com/me""], a[aria-label=""Trang cá nhân""], a[aria-label=""Profile""]');
+                    if (link && link.innerText) return link.innerText.trim().split('\n')[0];
+                    return null;
+                }");
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private async Task<IBrowserContext> LaunchPersistentBrowserAsync(
+            IPlaywright playwright,
+            string browserChannel,
+            bool headless,
+            Action<string> log)
+        {
+            var options = new BrowserTypeLaunchPersistentContextOptions
+            {
+                Headless = headless,
+                ViewportSize = ViewportSize.NoViewport,
+                Args = new[] { "--start-maximized", "--disable-notifications" }
+            };
+
+            if (!string.IsNullOrWhiteSpace(browserChannel) &&
+                !browserChannel.Equals("chromium", StringComparison.OrdinalIgnoreCase))
+            {
+                options.Channel = browserChannel;
+            }
+
+            try
+            {
+                return await playwright.Chromium.LaunchPersistentContextAsync(_profileDir, options);
+            }
+            catch (Exception ex) when (!string.IsNullOrEmpty(options.Channel))
+            {
+                log($"Không mở được trình duyệt '{options.Channel}' ({ex.Message}). Tự chuyển sang nhân Chromium tích hợp...");
+                options.Channel = null;
+                return await playwright.Chromium.LaunchPersistentContextAsync(_profileDir, options);
+            }
+        }
+    }
+}
