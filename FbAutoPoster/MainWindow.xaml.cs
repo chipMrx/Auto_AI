@@ -10,24 +10,34 @@ namespace FbAutoPoster
 {
     public partial class MainWindow : Window
     {
+        private const string AppDisplayName = "Auto Poster";
         private const string AutoPosterFeatureId = "auto_poster";
         private const string GroupStrollFeatureId = "group_stroll";
+        private const string UnfollowAllFeatureId = "unfollow_all";
+        private const string LeaveGroupsFeatureId = "leave_groups";
 
         private readonly FeatureHubView _featureHubView = new();
         private readonly List<FeatureItem> _features = new();
         private readonly FeatureItem _autoPosterFeature;
         private readonly FeatureItem _strollFeature;
+        private readonly FeatureItem _unfollowFeature;
+        private readonly FeatureItem _leaveGroupsFeature;
 
         private AutoPosterView? _autoPosterView;
         private StrollView? _strollView;
+        private UnfollowView? _unfollowView;
+        private LeaveGroupsView? _leaveGroupsView;
 
         public MainWindow()
         {
             InitializeComponent();
 
+            // ====== NHÓM TÍNH NĂNG FACEBOOK ======
             _autoPosterFeature = new FeatureItem
             {
                 Id = AutoPosterFeatureId,
+                Platform = FeaturePlatform.Facebook,
+                Category = "Facebook",
                 Name = "Auto Poster",
                 Subtitle = "Đăng bài tự động lên Nhóm & Fanpage",
                 Description = "Quản lý mẫu bài đăng, sắp xếp ảnh kéo-thả 4 cột, đồng bộ nhóm/Fanpage thực tế và tự động vượt các bước xác nhận khi đăng bài.",
@@ -44,6 +54,8 @@ namespace FbAutoPoster
             _strollFeature = new FeatureItem
             {
                 Id = GroupStrollFeatureId,
+                Platform = FeaturePlatform.Facebook,
+                Category = "Facebook",
                 Name = "Đi dạo",
                 Subtitle = "Like • Follow • Comment dạo từng nhóm",
                 Description = "Tự động ghé từng nhóm, tùy chọn tích Like / Follow / Comment theo từng dòng. Lướt 3–5 phút hoặc 10 bài đầu rồi tự chuyển sang nhóm tiếp theo.",
@@ -57,21 +69,83 @@ namespace FbAutoPoster
                 IsEnabled = true
             };
 
+            _unfollowFeature = new FeatureItem
+            {
+                Id = UnfollowAllFeatureId,
+                Platform = FeaturePlatform.Facebook,
+                Category = "Facebook",
+                Name = "Unfollow hàng loạt",
+                Subtitle = "Bỏ theo dõi toàn bộ danh sách Following",
+                Description = "Tự động mở danh sách đang theo dõi (/me/following) của Cá nhân hoặc Fanpage và lần lượt bỏ theo dõi toàn bộ (có hỗ trợ danh sách ngoại lệ).",
+                IconGlyph = "🚫",
+                AccentColor = "#DC2626",
+                AccentLightColor = "#FEF2F2",
+                StatusText = "Sẵn sàng",
+                StatusBackground = "#ECFDF5",
+                StatusForeground = "#047857",
+                IsAvailable = true,
+                IsEnabled = true
+            };
+
+            _leaveGroupsFeature = new FeatureItem
+            {
+                Id = LeaveGroupsFeatureId,
+                Platform = FeaturePlatform.Facebook,
+                Category = "Facebook",
+                Name = "Rời nhóm hàng loạt",
+                Subtitle = "Lọc & chọn những nhóm cần rời khỏi nhóm",
+                Description = "Lọc nhanh nhóm theo nhiều từ khóa/URL, tích chọn các nhóm muốn rời và tự động thực hiện Đã tham gia → Rời nhóm → Xác nhận tuần tự.",
+                IconGlyph = "🚪",
+                AccentColor = "#EA580C",
+                AccentLightColor = "#FFF7ED",
+                StatusText = "Sẵn sàng",
+                StatusBackground = "#ECFDF5",
+                StatusForeground = "#047857",
+                IsAvailable = true,
+                IsEnabled = true
+            };
+
             _features.Add(_autoPosterFeature);
             _features.Add(_strollFeature);
+            _features.Add(_unfollowFeature);
+            _features.Add(_leaveGroupsFeature);
+
+            // ====== NHÓM TÍNH NĂNG TIKTOK ======
             _features.Add(new FeatureItem
             {
-                Id = "future_extension",
-                Name = "Tính năng mở rộng",
-                Subtitle = "Sẵn sàng tích hợp thêm công cụ mới",
-                Description = "Khu vực dành sẵn để bổ sung các tính năng tự động hóa Facebook tiếp theo (quét dữ liệu, lên lịch, nhắn tin...) trên cùng ứng dụng.",
-                IconGlyph = "🧩",
-                AccentColor = "#6B7280",
-                AccentLightColor = "#F3F4F6",
+                Id = "tiktok_upcoming",
+                Platform = FeaturePlatform.TikTok,
+                Category = "TikTok",
+                Name = "Auto TikTok",
+                Subtitle = "Đăng video & tương tác tự động TikTok",
+                Description = "Khu vực dành sẵn cho nhóm tính năng TikTok (tự động đăng video ngắn, tương tác kênh, quản lý tài khoản TikTok...).",
+                IconGlyph = "🎵",
+                AccentColor = "#111827",
+                AccentLightColor = "#FDF2F8",
                 StatusText = "Sắp ra mắt",
                 StatusBackground = "#F3F4F6",
                 StatusForeground = "#6B7280",
-                SummaryInfo = "Chưa kích hoạt — mở rộng dễ dàng khi cần thêm module mới",
+                SummaryInfo = "Sẵn sàng tích hợp các module TikTok mới",
+                IsAvailable = false,
+                IsEnabled = false
+            });
+
+            // ====== NHÓM TÍNH NĂNG YOUTUBE ======
+            _features.Add(new FeatureItem
+            {
+                Id = "youtube_upcoming",
+                Platform = FeaturePlatform.YouTube,
+                Category = "YouTube",
+                Name = "Auto YouTube",
+                Subtitle = "Đăng video / Shorts & quản lý kênh YouTube",
+                Description = "Khu vực dành sẵn cho nhóm tính năng YouTube (tự động tải lên Video/Shorts, điền mô tả/hashtag, tương tác kênh...).",
+                IconGlyph = "▶️",
+                AccentColor = "#DC2626",
+                AccentLightColor = "#FEF2F2",
+                StatusText = "Sắp ra mắt",
+                StatusBackground = "#F3F4F6",
+                StatusForeground = "#6B7280",
+                SummaryInfo = "Sẵn sàng tích hợp các module YouTube mới",
                 IsAvailable = false,
                 IsEnabled = false
             });
@@ -89,7 +163,7 @@ namespace FbAutoPoster
             MainContentHost.Content = _featureHubView;
             BtnBackToHub.Visibility = Visibility.Collapsed;
             TxtCurrentSection.Text = "Quản lý tính năng";
-            Title = "FbAutoPoster — Quản lý tính năng";
+            Title = $"{AppDisplayName} — Quản lý tính năng";
 
             _featureHubView.RefreshView();
         }
@@ -97,6 +171,7 @@ namespace FbAutoPoster
         private void RefreshFeatureSummaries()
         {
             var storage = new StorageService();
+            var workspace = storage.LoadWorkspace();
 
             if (_autoPosterView != null)
             {
@@ -106,7 +181,6 @@ namespace FbAutoPoster
             else
             {
                 var templates = storage.LoadTemplates();
-                var workspace = storage.LoadWorkspace();
                 _autoPosterFeature.SummaryInfo = $"{templates.Count} mẫu bài đăng  •  {workspace.Groups.Count} nhóm  •  {workspace.Identities.Count} tư cách đăng";
             }
 
@@ -117,11 +191,33 @@ namespace FbAutoPoster
             }
             else
             {
-                var workspace = storage.LoadWorkspace();
                 var strollCfg = storage.LoadStrollConfig();
                 int selectedCount = strollCfg.GroupSettings.Count(x => x.IsSelected);
                 _strollFeature.SummaryInfo =
                     $"Đã chọn {selectedCount}/{workspace.Groups.Count} nhóm  •  {strollCfg.MinMinutesPerGroup}–{strollCfg.MaxMinutesPerGroup} phút hoặc {strollCfg.MaxPostsPerGroup} bài/nhóm";
+            }
+
+            if (_unfollowView != null && _unfollowView.LastUnfollowedCount > 0)
+            {
+                _unfollowFeature.SummaryInfo = $"Phiên gần nhất đã bỏ theo dõi {_unfollowView.LastUnfollowedCount} tài khoản/trang";
+            }
+            else
+            {
+                var ufCfg = storage.LoadUnfollowConfig();
+                string limitText = ufCfg.MaxUnfollowCount > 0 ? $"Tối đa {ufCfg.MaxUnfollowCount}/lượt" : "Unfollow toàn bộ";
+                _unfollowFeature.SummaryInfo = $"{limitText}  •  Nghỉ {ufCfg.MinDelaySeconds}–{ufCfg.MaxDelaySeconds}s giữa mỗi lần";
+            }
+
+            if (_leaveGroupsView != null)
+            {
+                var stats = _leaveGroupsView.GetSummaryStats();
+                _leaveGroupsFeature.SummaryInfo = _leaveGroupsView.LastLeftCount > 0
+                    ? $"Còn {stats.TotalCount} nhóm  •  Phiên gần nhất đã rời {_leaveGroupsView.LastLeftCount} nhóm"
+                    : $"Đã chọn rời {stats.SelectedCount}/{stats.TotalCount} nhóm";
+            }
+            else
+            {
+                _leaveGroupsFeature.SummaryInfo = $"Hiện có {workspace.Groups.Count} nhóm đã đồng bộ sẵn để lọc và chọn rời";
             }
         }
 
@@ -135,6 +231,14 @@ namespace FbAutoPoster
             {
                 OpenStroll();
             }
+            else if (feature.Id == UnfollowAllFeatureId)
+            {
+                OpenUnfollow();
+            }
+            else if (feature.Id == LeaveGroupsFeatureId)
+            {
+                OpenLeaveGroups();
+            }
         }
 
         private void OpenAutoPoster()
@@ -147,8 +251,8 @@ namespace FbAutoPoster
 
             MainContentHost.Content = _autoPosterView;
             BtnBackToHub.Visibility = Visibility.Visible;
-            TxtCurrentSection.Text = _autoPosterFeature.Name;
-            Title = "FbAutoPoster — Auto Poster (Fanpage & Group)";
+            TxtCurrentSection.Text = $"Facebook  ›  {_autoPosterFeature.Name}";
+            Title = $"{AppDisplayName} — Facebook / Auto Poster";
         }
 
         private void OpenStroll()
@@ -161,8 +265,36 @@ namespace FbAutoPoster
 
             MainContentHost.Content = _strollView;
             BtnBackToHub.Visibility = Visibility.Visible;
-            TxtCurrentSection.Text = _strollFeature.Name;
-            Title = "FbAutoPoster — Đi dạo (Like • Follow • Comment)";
+            TxtCurrentSection.Text = $"Facebook  ›  {_strollFeature.Name}";
+            Title = $"{AppDisplayName} — Facebook / Đi dạo";
+        }
+
+        private void OpenUnfollow()
+        {
+            if (_unfollowView == null)
+            {
+                _unfollowView = new UnfollowView();
+                _unfollowView.BusyStateChanged += _ => UpdateRunningIndicators();
+            }
+
+            MainContentHost.Content = _unfollowView;
+            BtnBackToHub.Visibility = Visibility.Visible;
+            TxtCurrentSection.Text = $"Facebook  ›  {_unfollowFeature.Name}";
+            Title = $"{AppDisplayName} — Facebook / Unfollow hàng loạt";
+        }
+
+        private void OpenLeaveGroups()
+        {
+            if (_leaveGroupsView == null)
+            {
+                _leaveGroupsView = new LeaveGroupsView();
+                _leaveGroupsView.BusyStateChanged += _ => UpdateRunningIndicators();
+            }
+
+            MainContentHost.Content = _leaveGroupsView;
+            BtnBackToHub.Visibility = Visibility.Visible;
+            TxtCurrentSection.Text = $"Facebook  ›  {_leaveGroupsFeature.Name}";
+            Title = $"{AppDisplayName} — Facebook / Rời nhóm hàng loạt";
         }
 
         private void UpdateRunningIndicators()
@@ -171,13 +303,19 @@ namespace FbAutoPoster
             {
                 bool autoPosterBusy = _autoPosterView?.IsBusy == true;
                 bool strollBusy = _strollView?.IsBusy == true;
+                bool unfollowBusy = _unfollowView?.IsBusy == true;
+                bool leaveGroupsBusy = _leaveGroupsView?.IsBusy == true;
 
                 UpdateFeatureCardStatus(_autoPosterFeature, autoPosterBusy);
                 UpdateFeatureCardStatus(_strollFeature, strollBusy);
+                UpdateFeatureCardStatus(_unfollowFeature, unfollowBusy);
+                UpdateFeatureCardStatus(_leaveGroupsFeature, leaveGroupsBusy);
 
                 var runningNames = new List<string>();
                 if (autoPosterBusy) runningNames.Add("Auto Poster");
                 if (strollBusy) runningNames.Add("Đi dạo");
+                if (unfollowBusy) runningNames.Add("Unfollow");
+                if (leaveGroupsBusy) runningNames.Add("Rời nhóm");
 
                 if (runningNames.Count > 0)
                 {
@@ -220,7 +358,10 @@ namespace FbAutoPoster
 
         private void MainWindow_Closing(object? sender, CancelEventArgs e)
         {
-            bool anyBusy = (_autoPosterView?.IsBusy == true) || (_strollView?.IsBusy == true);
+            bool anyBusy = (_autoPosterView?.IsBusy == true)
+                           || (_strollView?.IsBusy == true)
+                           || (_unfollowView?.IsBusy == true)
+                           || (_leaveGroupsView?.IsBusy == true);
             if (anyBusy)
             {
                 var confirm = MessageBox.Show(
@@ -237,6 +378,8 @@ namespace FbAutoPoster
 
                 _autoPosterView?.CancelRunningOperation();
                 _strollView?.CancelRunningOperation();
+                _unfollowView?.CancelRunningOperation();
+                _leaveGroupsView?.CancelRunningOperation();
             }
         }
     }

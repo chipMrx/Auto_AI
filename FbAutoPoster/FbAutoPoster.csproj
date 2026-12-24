@@ -8,6 +8,8 @@
     <UseWPF>true</UseWPF>
     <AssemblyName>FbAutoPoster</AssemblyName>
     <RootNamespace>FbAutoPoster</RootNamespace>
+    <Product>Auto Poster</Product>
+    <Title>Auto Poster</Title>
   </PropertyGroup>
 
   <ItemGroup>

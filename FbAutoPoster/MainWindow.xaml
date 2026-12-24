@@ -1,7 +1,7 @@
 <Window x:Class="FbAutoPoster.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="FbAutoPoster — Quản lý tính năng"
+        Title="Auto Poster — Quản lý tính năng"
         Height="840" Width="1360" MinHeight="680" MinWidth="1120"
         WindowStartupLocation="CenterScreen" Background="#F3F4F6"
         Closing="MainWindow_Closing">
@@ -22,10 +22,10 @@
                             Background="#F9FAFB" BorderBrush="#D1D5DB" Foreground="#1F2937"/>
 
                     <Border Background="#2563EB" CornerRadius="6" Padding="8,4" Margin="0,0,10,0" VerticalAlignment="Center">
-                        <TextBlock Text="FB" Foreground="White" FontWeight="Bold" FontSize="12"/>
+                        <TextBlock Text="AP" Foreground="White" FontWeight="Bold" FontSize="12"/>
                     </Border>
 
-                    <TextBlock Text="FbAutoPoster" FontSize="15" FontWeight="Bold" Foreground="#111827" VerticalAlignment="Center"/>
+                    <TextBlock Text="Auto Poster" FontSize="15" FontWeight="Bold" Foreground="#111827" VerticalAlignment="Center"/>
                     <TextBlock x:Name="TxtBreadcrumbSep" Text="›" FontSize="15" Foreground="#9CA3AF" Margin="8,0" VerticalAlignment="Center"/>
                     <TextBlock x:Name="TxtCurrentSection" Text="Quản lý tính năng" FontSize="14" FontWeight="SemiBold" Foreground="#2563EB" VerticalAlignment="Center"/>
                 </StackPanel>

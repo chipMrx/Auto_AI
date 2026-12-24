@@ -1,8 +1,28 @@
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 
 namespace FbAutoPoster.Models
 {
+    public enum FeaturePlatform
+    {
+        Facebook,
+        TikTok,
+        YouTube
+    }
+
+    public class FeaturePlatformGroup
+    {
+        public FeaturePlatform Platform { get; set; }
+        public string DisplayName { get; set; } = string.Empty;
+        public string IconGlyph { get; set; } = string.Empty;
+        public string AccentColor { get; set; } = "#2563EB";
+        public string BadgeBackground { get; set; } = "#EFF6FF";
+        public string BadgeForeground { get; set; } = "#1D4ED8";
+        public string CountText { get; set; } = string.Empty;
+        public List<FeatureItem> Features { get; set; } = new();
+    }
+
     public class FeatureItem : INotifyPropertyChanged
     {
         private bool _isEnabled = true;
@@ -12,10 +32,11 @@ namespace FbAutoPoster.Models
         private string _summaryInfo = string.Empty;
 
         public string Id { get; set; } = string.Empty;
+        public FeaturePlatform Platform { get; set; } = FeaturePlatform.Facebook;
         public string Name { get; set; } = string.Empty;
         public string Subtitle { get; set; } = string.Empty;
         public string Description { get; set; } = string.Empty;
-        public string Category { get; set; } = "Facebook Automation";
+        public string Category { get; set; } = "Facebook";
         public string IconGlyph { get; set; } = "⚡";
         public string AccentColor { get; set; } = "#2563EB";
         public string AccentLightColor { get; set; } = "#EFF6FF";

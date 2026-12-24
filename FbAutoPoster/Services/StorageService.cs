@@ -12,6 +12,8 @@ namespace FbAutoPoster.Services
         private readonly string _templatesPath;
         private readonly string _workspacePath;
         private readonly string _strollConfigPath;
+        private readonly string _unfollowConfigPath;
+        private readonly string _leaveGroupConfigPath;
 
         private static readonly JsonSerializerOptions JsonOptions = new()
         {
@@ -26,6 +28,8 @@ namespace FbAutoPoster.Services
             _templatesPath = Path.Combine(_dataDir, "templates.json");
             _workspacePath = Path.Combine(_dataDir, "workspace.json");
             _strollConfigPath = Path.Combine(_dataDir, "stroll_config.json");
+            _unfollowConfigPath = Path.Combine(_dataDir, "unfollow_config.json");
+            _leaveGroupConfigPath = Path.Combine(_dataDir, "leave_group_config.json");
         }
 
         public List<PostTemplate> LoadTemplates()
@@ -92,6 +96,50 @@ namespace FbAutoPoster.Services
         {
             string json = JsonSerializer.Serialize(config, JsonOptions);
             File.WriteAllText(_strollConfigPath, json);
+        }
+
+        public UnfollowConfig LoadUnfollowConfig()
+        {
+            if (!File.Exists(_unfollowConfigPath))
+                return new UnfollowConfig();
+
+            try
+            {
+                string json = File.ReadAllText(_unfollowConfigPath);
+                return JsonSerializer.Deserialize<UnfollowConfig>(json, JsonOptions) ?? new UnfollowConfig();
+            }
+            catch
+            {
+                return new UnfollowConfig();
+            }
+        }
+
+        public void SaveUnfollowConfig(UnfollowConfig config)
+        {
+            string json = JsonSerializer.Serialize(config, JsonOptions);
+            File.WriteAllText(_unfollowConfigPath, json);
+        }
+
+        public LeaveGroupConfig LoadLeaveGroupConfig()
+        {
+            if (!File.Exists(_leaveGroupConfigPath))
+                return new LeaveGroupConfig();
+
+            try
+            {
+                string json = File.ReadAllText(_leaveGroupConfigPath);
+                return JsonSerializer.Deserialize<LeaveGroupConfig>(json, JsonOptions) ?? new LeaveGroupConfig();
+            }
+            catch
+            {
+                return new LeaveGroupConfig();
+            }
+        }
+
+        public void SaveLeaveGroupConfig(LeaveGroupConfig config)
+        {
+            string json = JsonSerializer.Serialize(config, JsonOptions);
+            File.WriteAllText(_leaveGroupConfigPath, json);
         }
 
         private static AccountWorkspaceData CreateSampleWorkspace()

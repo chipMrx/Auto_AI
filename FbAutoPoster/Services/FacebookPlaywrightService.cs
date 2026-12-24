@@ -1749,7 +1749,7 @@ namespace FbAutoPoster.Services
             }
             finally
             {
-                try { await btnLocator.EvaluateAsync("el => el.removeAttribute('data-fbap-act')"); } catch { }
+                try { await btnLocator.EvaluateAsync("el => el.removeAttribute('data-fbap-act')", null, new LocatorEvaluateOptions { Timeout = 300 }); } catch { }
             }
         }
 
@@ -1802,7 +1802,7 @@ namespace FbAutoPoster.Services
             }
             finally
             {
-                try { await btnLocator.EvaluateAsync("el => el.removeAttribute('data-fbap-act')"); } catch { }
+                try { await btnLocator.EvaluateAsync("el => el.removeAttribute('data-fbap-act')", null, new LocatorEvaluateOptions { Timeout = 300 }); } catch { }
             }
         }
 
@@ -1871,7 +1871,7 @@ namespace FbAutoPoster.Services
                 }
                 finally
                 {
-                    try { await cmtBtn.EvaluateAsync("el => el.removeAttribute('data-fbap-act')"); } catch { }
+                    try { await cmtBtn.EvaluateAsync("el => el.removeAttribute('data-fbap-act')", null, new LocatorEvaluateOptions { Timeout = 300 }); } catch { }
                 }
 
                 await Task.Delay(1500, ct);
@@ -2041,6 +2041,633 @@ namespace FbAutoPoster.Services
             int mins = Math.Max(0, totalSeconds) / 60;
             int secs = Math.Max(0, totalSeconds) % 60;
             return $"{mins:D2}:{secs:D2}";
+        }
+
+        // ==========================================
+        // TÍNH NĂNG UNFOLLOW TOÀN BỘ DANH SÁCH ĐANG THEO DÕI
+        // ==========================================
+
+        private sealed class FollowingTargetInfo
+        {
+            [JsonPropertyName("tag")]
+            public string Tag { get; set; } = string.Empty;
+
+            [JsonPropertyName("name")]
+            public string Name { get; set; } = string.Empty;
+
+            [JsonPropertyName("mode")]
+            public string Mode { get; set; } = string.Empty; // "more_menu" hoặc "direct_btn"
+        }
+
+        /// <summary>
+        /// Mở trang danh sách đang theo dõi (/me/following) của tư cách đã chọn và lần lượt bỏ theo dõi toàn bộ
+        /// (bỏ qua các tên trong danh sách ngoại lệ nếu có).
+        /// </summary>
+        public async Task UnfollowAllFollowingAsync(
+            PostingIdentity identity,
+            UnfollowRunOptions options,
+            Action<UnfollowProgress> onProgress,
+            Action<string> log,
+            CancellationToken ct)
+        {
+            using var playwright = await Playwright.CreateAsync();
+            await using var context = await LaunchPersistentBrowserAsync(playwright, options.BrowserChannel, headless: false, log);
+            var page = context.Pages.Count > 0 ? context.Pages[0] : await context.NewPageAsync();
+
+            log("Đang mở Facebook và kiểm tra phiên đăng nhập...");
+            await page.GotoAsync("https://www.facebook.com/", new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 60000 });
+            await Task.Delay(2500, ct);
+
+            if (page.Url.Contains("login", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException("Chưa đăng nhập Facebook. Hãy bấm 'Đăng nhập FB' trước.");
+            }
+
+            await TrySwitchIdentityAsync(page, identity, log, ct);
+            await UnfollowFollowingOnPageAsync(page, options, onProgress, log, ct);
+        }
+
+        private async Task UnfollowFollowingOnPageAsync(
+            IPage page,
+            UnfollowRunOptions options,
+            Action<UnfollowProgress> onProgress,
+            Action<string> log,
+            CancellationToken ct,
+            string? followingPageUrl = null)
+        {
+            string targetUrl = string.IsNullOrWhiteSpace(followingPageUrl)
+                ? "https://www.facebook.com/me/following"
+                : followingPageUrl;
+
+            log($"Đang truy cập danh sách đang theo dõi ({targetUrl})...");
+            await page.GotoAsync(targetUrl, new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 60000 });
+            await Task.Delay(3500, ct);
+            await EnsureFollowingTabSelectedAsync(page, log, ct);
+
+            var excludes = options.ExcludeNames
+                .Where(x => !string.IsNullOrWhiteSpace(x))
+                .Select(x => x.Trim())
+                .ToList();
+
+            int unfollowedCount = 0;
+            int skippedCount = 0;
+            int failedCount = 0;
+            int seqId = 0;
+            int emptyScrolls = 0;
+            int passUnfollowed = 0;
+            int reloadRetries = 0;
+            int maxCount = options.MaxUnfollowCount; // 0 = không giới hạn
+
+            void Report(string lastName, string status)
+            {
+                onProgress(new UnfollowProgress
+                {
+                    UnfollowedCount = unfollowedCount,
+                    SkippedCount = skippedCount,
+                    FailedCount = failedCount,
+                    LastProcessedName = lastName,
+                    StatusMessage = status
+                });
+            }
+
+            Report(string.Empty, "Đang quét danh sách đang theo dõi...");
+
+            while (maxCount <= 0 || unfollowedCount < maxCount)
+            {
+                ct.ThrowIfCancellationRequested();
+
+                var target = await TryFindNextFollowingTargetAsync(page, ++seqId);
+                if (target == null)
+                {
+                    emptyScrolls++;
+                    if (emptyScrolls >= 6)
+                    {
+                        // Nếu trong lượt vừa rồi có bỏ theo dõi ít nhất 1 người, tải lại trang 1 lần để kiểm tra còn mục nào chưa tải không
+                        if (!options.DryRun && passUnfollowed > 0 && reloadRetries < 2)
+                        {
+                            reloadRetries++;
+                            passUnfollowed = 0;
+                            emptyScrolls = 0;
+                            log($"Đã hết mục hiển thị hiện tại — tải lại trang danh sách để kiểm tra phần còn lại (lần {reloadRetries})...");
+                            await page.GotoAsync(targetUrl, new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 60000 });
+                            await Task.Delay(3500, ct);
+                            await EnsureFollowingTabSelectedAsync(page, log, ct);
+                            continue;
+                        }
+
+                        log("Không còn tài khoản/trang nào trong danh sách đang theo dõi.");
+                        break;
+                    }
+
+                    await page.Mouse.WheelAsync(0, Random.Shared.Next(900, 1400));
+                    await Task.Delay(1800, ct);
+                    continue;
+                }
+
+                emptyScrolls = 0;
+                reloadRetries = 0;
+
+                // Kiểm tra danh sách ngoại lệ (Whitelist)
+                if (excludes.Any(ex => target.Name.Contains(ex, StringComparison.OrdinalIgnoreCase)))
+                {
+                    skippedCount++;
+                    log($"  → Bỏ qua (ngoại lệ): {target.Name}");
+                    Report(target.Name, $"Đang chạy (Đã bỏ: {unfollowedCount} | Bỏ qua: {skippedCount})");
+                    continue;
+                }
+
+                if (options.DryRun)
+                {
+                    unfollowedCount++;
+                    log($"  [Dry Run #{unfollowedCount}] Tìm thấy: {target.Name} (không bấm Bỏ theo dõi thật)");
+                    Report(target.Name, $"[Dry Run] Đã quét {unfollowedCount} mục");
+                    await Task.Delay(250, ct);
+                    continue;
+                }
+
+                bool ok = await TryUnfollowTargetAsync(page, target, log, ct);
+                if (ok)
+                {
+                    unfollowedCount++;
+                    passUnfollowed++;
+                    log($"  [#{unfollowedCount}] ✓ Đã bỏ theo dõi: {target.Name}");
+                    Report(target.Name, $"Đang chạy (Đã bỏ: {unfollowedCount})");
+                }
+                else
+                {
+                    failedCount++;
+                    log($"  - Không bỏ theo dõi được (hoặc không có nút Bỏ theo dõi): {target.Name}");
+                    Report(string.Empty, $"Đang chạy (Đã bỏ: {unfollowedCount} | Lỗi: {failedCount})");
+                }
+
+                if (maxCount > 0 && unfollowedCount >= maxCount)
+                {
+                    log($"Đã đạt giới hạn {maxCount} tài khoản đã cấu hình — kết thúc.");
+                    break;
+                }
+
+                int minDelayMs = Math.Max(1, options.MinDelaySeconds) * 1000;
+                int maxDelayMs = Math.Max(minDelayMs, options.MaxDelaySeconds * 1000);
+                int waitMs = Random.Shared.Next(minDelayMs, maxDelayMs + 1);
+                for (int waited = 0; waited < waitMs; waited += 500)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    await Task.Delay(Math.Min(500, waitMs - waited), ct);
+                }
+            }
+
+            string doneMsg = options.DryRun
+                ? $"[Dry Run] Hoàn tất quét {unfollowedCount} tài khoản đang theo dõi."
+                : $"Hoàn tất: Đã bỏ theo dõi {unfollowedCount} | Bỏ qua: {skippedCount} | Không xử lý được: {failedCount}.";
+            Report(string.Empty, doneMsg);
+            log($"=== {doneMsg} ===");
+        }
+
+        private static async Task EnsureFollowingTabSelectedAsync(IPage page, Action<string> log, CancellationToken ct)
+        {
+            try
+            {
+                var followingTab = page.Locator("[role='main'] [role='tab'][aria-selected='false'], [role='main'] a[href*='/following']")
+                    .Filter(new LocatorFilterOptions
+                    {
+                        HasTextRegex = new Regex("^(Đang theo dõi|Following)$", RegexOptions.IgnoreCase)
+                    })
+                    .First;
+
+                if (await followingTab.CountAsync() > 0 && await followingTab.IsVisibleAsync())
+                {
+                    string? selected = await followingTab.GetAttributeAsync("aria-selected");
+                    if (!string.Equals(selected, "true", StringComparison.OrdinalIgnoreCase))
+                    {
+                        await followingTab.ClickAsync();
+                        log("Đã chuyển sang tab 'Đang theo dõi' (Following).");
+                        await Task.Delay(2500, ct);
+                    }
+                }
+            }
+            catch
+            {
+                // Trang đã ở sẵn tab Đang theo dõi
+            }
+        }
+
+        private static async Task<FollowingTargetInfo?> TryFindNextFollowingTargetAsync(IPage page, int seqId)
+        {
+            string tag = $"uf_{seqId}";
+            try
+            {
+                return await page.EvaluateAsync<FollowingTargetInfo?>(@"(tag) => {
+                    const main = document.querySelector('[role=""main""]') || document.body;
+                    const buttons = Array.from(main.querySelectorAll('[role=""button""], button'));
+
+                    // Ưu tiên 1: Nút dấu '...' với aria-label 'Lựa chọn khác cho <Tên>' / 'More options for <Name>'
+                    for (const b of buttons) {
+                        if (b.getAttribute('data-fbap-uf-seen') === '1') continue;
+                        if (b.getAttribute('aria-disabled') === 'true' || b.disabled) continue;
+                        if (b.closest('[role=""dialog""], [role=""menu""]')) continue;
+
+                        const rect = b.getBoundingClientRect();
+                        const style = window.getComputedStyle(b);
+                        if (rect.width <= 0 || rect.height <= 0 || style.display === 'none' || style.visibility === 'hidden') continue;
+
+                        const aria = (b.getAttribute('aria-label') || '').trim();
+                        const m = aria.match(/^(?:Lựa chọn khác cho|More options for|Actions for)\s+(.+)$/i);
+                        if (!m) continue;
+
+                        const name = m[1].trim();
+                        // Loại trừ nút tiêu đề mục như 'Lựa chọn khác cho người theo dõi'
+                        if (/^(người theo dõi|đang theo dõi|bạn bè|followers|following|friends)$/i.test(name)) continue;
+                        if (rect.width > 44) continue;
+
+                        b.setAttribute('data-fbap-uf-seen', '1');
+                        b.setAttribute('data-fbap-uf-id', tag);
+                        return { tag, name, mode: 'more_menu' };
+                    }
+
+                    // Ưu tiên 2: Nút trực tiếp 'Đang theo dõi' / 'Following' trên từng dòng
+                    for (const b of buttons) {
+                        if (b.getAttribute('data-fbap-uf-seen') === '1') continue;
+                        if (b.getAttribute('aria-disabled') === 'true' || b.disabled) continue;
+                        if (b.closest('[role=""dialog""], [role=""menu""], [role=""tablist""]')) continue;
+
+                        const rect = b.getBoundingClientRect();
+                        const style = window.getComputedStyle(b);
+                        if (rect.width <= 0 || rect.height <= 0 || style.display === 'none' || style.visibility === 'hidden') continue;
+
+                        const aria = (b.getAttribute('aria-label') || '').trim();
+                        const text = (b.innerText || '').trim().replace(/\s+/g, ' ');
+                        if (!/^(Đang theo dõi|Following)$/i.test(text) && !/^(Đang theo dõi|Following)$/i.test(aria)) continue;
+
+                        // Tìm tên tài khoản trong cùng dòng
+                        let name = '';
+                        let container = b.parentElement;
+                        for (let depth = 0; depth < 5 && container; depth++) {
+                            const links = Array.from(container.querySelectorAll('a[href]'));
+                            const nameLink = links.find(a => (a.innerText || '').trim().length > 1);
+                            if (nameLink) {
+                                name = (nameLink.innerText || '').trim().split('\n')[0].trim();
+                                break;
+                            }
+                            container = container.parentElement;
+                        }
+                        if (!name) name = 'Tài khoản #' + tag;
+
+                        b.setAttribute('data-fbap-uf-seen', '1');
+                        b.setAttribute('data-fbap-uf-id', tag);
+                        return { tag, name, mode: 'direct_btn' };
+                    }
+
+                    return null;
+                }", tag);
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static async Task<bool> TryUnfollowTargetAsync(
+            IPage page,
+            FollowingTargetInfo target,
+            Action<string> log,
+            CancellationToken ct)
+        {
+            var btn = page.Locator($"[data-fbap-uf-id='{target.Tag}']").First;
+            if (await btn.CountAsync() == 0) return false;
+
+            try
+            {
+                await btn.EvaluateAsync("el => el.scrollIntoView({ behavior: 'instant', block: 'center' })");
+                await Task.Delay(250, ct);
+                await btn.ClickAsync(new LocatorClickOptions { Timeout = 5000 });
+                await Task.Delay(1000, ct);
+
+                // Tìm mục 'Bỏ theo dõi' / 'Unfollow' trong menu hoặc dialog vừa mở
+                string menuMarker = $"ufmenu_{Guid.NewGuid():N}";
+                bool foundMenuItem = await page.EvaluateAsync<bool>(@"(marker) => {
+                    const popups = Array.from(document.querySelectorAll('[role=""menu""], [role=""dialog""], [role=""alertdialog""]'));
+                    for (let i = popups.length - 1; i >= 0; i--) {
+                        const p = popups[i];
+                        const pr = p.getBoundingClientRect();
+                        if (pr.width <= 0 || pr.height <= 0) continue;
+
+                        const items = Array.from(p.querySelectorAll('[role=""menuitem""], [role=""button""], button'));
+                        for (const it of items) {
+                            const r = it.getBoundingClientRect();
+                            if (r.width <= 0 || r.height <= 0) continue;
+                            if (it.getAttribute('aria-disabled') === 'true' || it.disabled) continue;
+                            const t = (it.innerText || '').trim().replace(/\s+/g, ' ');
+                            const a = (it.getAttribute('aria-label') || '').trim();
+                            if (/^(Bỏ theo dõi|Bỏ thích và bỏ theo dõi|Unfollow|Unlike and unfollow)(\s|$)/i.test(t) ||
+                                /^(Bỏ theo dõi|Bỏ thích và bỏ theo dõi|Unfollow|Unlike and unfollow)(\s|$)/i.test(a)) {
+                                it.setAttribute('data-fbap-uf-click', marker);
+                                return true;
+                            }
+                        }
+                    }
+                    return false;
+                }", menuMarker);
+
+                if (foundMenuItem)
+                {
+                    var menuItem = page.Locator($"[data-fbap-uf-click='{menuMarker}']").First;
+                    await menuItem.ClickAsync(new LocatorClickOptions { Timeout = 5000 });
+                    await Task.Delay(900, ct);
+
+                    // Nếu Facebook hỏi xác nhận thêm (Xác nhận / Bỏ theo dõi / Confirm / Unfollow) thì bấm luôn
+                    var confirmDlg = await GetTopVisibleDialogAsync(page);
+                    if (confirmDlg != null)
+                    {
+                        var confirmRegex = new Regex(@"^(Xác nhận|Bỏ theo dõi|Có|Đồng ý|Confirm|Unfollow|Yes)$", RegexOptions.IgnoreCase);
+                        string? confirmed = await TryClickDialogButtonAsync(confirmDlg, confirmRegex, ct);
+                        if (confirmed != null)
+                        {
+                            await Task.Delay(800, ct);
+                        }
+                    }
+
+                    return true;
+                }
+
+                // Nếu là nút 'Đang theo dõi' trực tiếp và tự đổi thành 'Theo dõi' mà không mở menu -> thành công
+                if (target.Mode == "direct_btn")
+                {
+                    try
+                    {
+                        string afterText = (await btn.InnerTextAsync()).Trim();
+                        string afterAria = (await btn.GetAttributeAsync("aria-label")) ?? string.Empty;
+                        if (Regex.IsMatch(afterText, "^(Theo dõi|Follow)$", RegexOptions.IgnoreCase) ||
+                            Regex.IsMatch(afterAria, "^(Theo dõi|Follow)$", RegexOptions.IgnoreCase))
+                        {
+                            return true;
+                        }
+                    }
+                    catch
+                    {
+                        // Nút đã bị gỡ khỏi danh sách Đang theo dõi -> thành công
+                        return true;
+                    }
+                }
+
+                // Đóng menu nếu không có mục Bỏ theo dõi
+                await page.Keyboard.PressAsync("Escape");
+                await Task.Delay(400, ct);
+                return false;
+            }
+            catch (Exception ex)
+            {
+                log($"  Cảnh báo khi bỏ theo dõi '{target.Name}': {ex.Message}");
+                try { await page.Keyboard.PressAsync("Escape"); } catch { }
+                return false;
+            }
+            finally
+            {
+                try { await page.EvaluateAsync("(tag) => document.querySelector(`[data-fbap-uf-id=\"${tag}\"]`)?.removeAttribute('data-fbap-uf-id')", target.Tag); } catch { }
+            }
+        }
+
+        // ==========================================
+        // TÍNH NĂNG RỜI NHÓM HÀNG LOẠT
+        // ==========================================
+
+        /// <summary>
+        /// Lần lượt truy cập các nhóm đã lọc/chọn và thực hiện thao tác rời khỏi nhóm (Đã tham gia -> Rời nhóm -> Xác nhận).
+        /// </summary>
+        public async Task LeaveGroupsAsync(
+            PostingIdentity identity,
+            IReadOnlyList<LeaveGroupItem> targetGroups,
+            LeaveGroupRunOptions options,
+            Action<LeaveGroupItem, bool> onGroupCompleted,
+            Action<string> log,
+            CancellationToken ct)
+        {
+            using var playwright = await Playwright.CreateAsync();
+            await using var context = await LaunchPersistentBrowserAsync(playwright, options.BrowserChannel, headless: false, log);
+            var page = context.Pages.Count > 0 ? context.Pages[0] : await context.NewPageAsync();
+
+            log("Đang mở Facebook và kiểm tra phiên đăng nhập...");
+            await page.GotoAsync("https://www.facebook.com/", new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 60000 });
+            await Task.Delay(2500, ct);
+
+            if (page.Url.Contains("login", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException("Chưa đăng nhập Facebook. Hãy bấm 'Đăng nhập FB' trước.");
+            }
+
+            await TrySwitchIdentityAsync(page, identity, log, ct);
+
+            for (int i = 0; i < targetGroups.Count; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                var group = targetGroups[i];
+                group.StatusText = "Đang vào nhóm...";
+                log($"[{i + 1}/{targetGroups.Count}] Đang xử lý rời nhóm: {group.GroupName}");
+
+                try
+                {
+                    bool actuallyLeft = await LeaveSingleGroupAsync(page, group, options.DryRun, log, ct);
+                    onGroupCompleted(group, actuallyLeft);
+                }
+                catch (OperationCanceledException)
+                {
+                    group.StatusText = "Đã hủy";
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    group.StatusText = "Lỗi";
+                    log($"[{i + 1}/{targetGroups.Count}] LỖI khi rời nhóm '{group.GroupName}': {ex.Message}");
+                    onGroupCompleted(group, false);
+                }
+
+                if (i < targetGroups.Count - 1)
+                {
+                    int minSec = Math.Max(2, options.MinDelaySeconds);
+                    int maxSec = Math.Max(minSec, options.MaxDelaySeconds);
+                    int waitSec = Random.Shared.Next(minSec, maxSec + 1);
+                    log($"Đang nghỉ {waitSec} giây trước khi sang nhóm tiếp theo...");
+
+                    for (int s = waitSec; s > 0; s--)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        await Task.Delay(1000, ct);
+                    }
+                }
+            }
+        }
+
+        private async Task<bool> LeaveSingleGroupAsync(
+            IPage page,
+            LeaveGroupItem group,
+            bool dryRun,
+            Action<string> log,
+            CancellationToken ct)
+        {
+            await page.GotoAsync(group.GroupUrl, new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 60000 });
+            await Task.Delay(3000, ct);
+
+            // Xử lý popup chào mừng/thông báo nếu che phần đầu nhóm
+            await DismissPreComposerModalsAsync(page, log, ct);
+
+            // 1. Tìm nút 'Đã tham gia' / 'Joined' ở phần header nhóm
+            string joinedMarker = $"joined_{Guid.NewGuid():N}";
+            string headerState = await page.EvaluateAsync<string>(@"(marker) => {
+                const main = document.querySelector('[role=""main""]') || document.body;
+                const btns = Array.from(main.querySelectorAll('[role=""button""], button'));
+
+                // Ưu tiên nút 'Đã tham gia' / 'Joined' hiển thị rõ ở phần đầu nhóm
+                for (const b of btns) {
+                    if (b.closest('[role=""dialog""], [role=""menu""]')) continue;
+                    if (b.getAttribute('aria-disabled') === 'true' || b.disabled) continue;
+                    const r = b.getBoundingClientRect();
+                    const s = window.getComputedStyle(b);
+                    if (r.width <= 0 || r.height <= 0 || r.y > 800 || s.display === 'none' || s.visibility === 'hidden') continue;
+
+                    const t = (b.innerText || '').trim().replace(/\s+/g, ' ');
+                    const a = (b.getAttribute('aria-label') || '').trim();
+                    if (/^(Đã tham gia|Joined)$/i.test(t) || /^(Đã tham gia|Joined)$/i.test(a)) {
+                        b.setAttribute('data-fbap-leave-btn', marker);
+                        return 'joined';
+                    }
+                }
+
+                // Kiểm tra xem đã không còn trong nhóm (hiện nút Tham gia nhóm / Join group) chưa
+                for (const b of btns) {
+                    if (b.closest('[role=""dialog""], [role=""menu""]')) continue;
+                    const r = b.getBoundingClientRect();
+                    const s = window.getComputedStyle(b);
+                    if (r.width <= 0 || r.height <= 0 || r.y > 800 || s.display === 'none' || s.visibility === 'hidden') continue;
+
+                    const t = (b.innerText || '').trim().replace(/\s+/g, ' ');
+                    const a = (b.getAttribute('aria-label') || '').trim();
+                    if (/^(Tham gia nhóm|Tham gia|Join group|Join)$/i.test(t) || /^(Tham gia nhóm|Join group)$/i.test(a)) {
+                        return 'not_member';
+                    }
+                    if (/^(Hủy yêu cầu|Cancel request)$/i.test(t) || /^(Hủy yêu cầu|Cancel request)$/i.test(a)) {
+                        b.setAttribute('data-fbap-leave-btn', marker);
+                        return 'pending_request';
+                    }
+                }
+
+                // Fallback: nút 'Xem thêm' / 'More' ở header nhóm
+                for (const b of btns) {
+                    if (b.closest('[role=""dialog""], [role=""menu""]')) continue;
+                    const r = b.getBoundingClientRect();
+                    const s = window.getComputedStyle(b);
+                    if (r.width <= 0 || r.height <= 0 || r.y > 700 || s.display === 'none' || s.visibility === 'hidden') continue;
+                    const a = (b.getAttribute('aria-label') || '').trim();
+                    if (/^(Xem thêm|More)$/i.test(a)) {
+                        b.setAttribute('data-fbap-leave-btn', marker);
+                        return 'more';
+                    }
+                }
+
+                return 'not_found';
+            }", joinedMarker);
+
+            if (headerState == "not_member")
+            {
+                group.StatusText = "Đã rời từ trước";
+                log($"  → Nhóm '{group.GroupName}' không còn là thành viên (đã rời từ trước).");
+                return true;
+            }
+
+            if (headerState == "not_found")
+            {
+                throw new Exception("Không tìm thấy nút 'Đã tham gia' (có thể nhóm đã bị khóa/xóa hoặc cần kiểm tra lại URL).");
+            }
+
+            if (dryRun)
+            {
+                group.StatusText = "[Dry Run] Sẵn sàng rời";
+                log($"  [Dry Run] Tìm thấy nút trạng thái ({headerState}) tại '{group.GroupName}' — bỏ qua bấm Rời nhóm thật.");
+                try { await page.EvaluateAsync("(m) => document.querySelector(`[data-fbap-leave-btn=\"${m}\"]`)?.removeAttribute('data-fbap-leave-btn')", joinedMarker); } catch { }
+                return false;
+            }
+
+            var triggerBtn = page.Locator($"[data-fbap-leave-btn='{joinedMarker}']").First;
+            try
+            {
+                await triggerBtn.EvaluateAsync("el => el.scrollIntoView({ behavior: 'instant', block: 'center' })");
+                await Task.Delay(250, ct);
+                await triggerBtn.ClickAsync(new LocatorClickOptions { Timeout = 5000 });
+            }
+            finally
+            {
+                try { await page.EvaluateAsync("(m) => document.querySelector(`[data-fbap-leave-btn=\"${m}\"]`)?.removeAttribute('data-fbap-leave-btn')", joinedMarker); } catch { }
+            }
+
+            await Task.Delay(1300, ct);
+
+            // Nếu là hủy yêu cầu tham gia đang chờ duyệt -> chỉ cần bấm xác nhận nếu có
+            if (headerState == "pending_request")
+            {
+                var confirmPending = await GetTopVisibleDialogAsync(page);
+                if (confirmPending != null)
+                {
+                    var confirmRegex = new Regex(@"^(Hủy yêu cầu|Xác nhận|Đồng ý|Cancel request|Confirm|Yes)(\s|$)", RegexOptions.IgnoreCase);
+                    await TryClickDialogButtonAsync(confirmPending, confirmRegex, ct);
+                    await Task.Delay(1200, ct);
+                }
+                group.StatusText = "Đã hủy yêu cầu tham gia";
+                log($"  ✓ Đã hủy yêu cầu tham gia nhóm '{group.GroupName}'.");
+                return true;
+            }
+
+            // 2. Chọn mục 'Rời nhóm' / 'Rời khỏi nhóm' / 'Leave group' trong menu dropdown vừa mở
+            string leaveItemMarker = $"leaveitem_{Guid.NewGuid():N}";
+            bool foundLeaveMenuItem = await page.EvaluateAsync<bool>(@"(marker) => {
+                const popups = Array.from(document.querySelectorAll('[role=""menu""], [role=""dialog""], [role=""alertdialog""]'));
+                for (let i = popups.length - 1; i >= 0; i--) {
+                    const p = popups[i];
+                    const pr = p.getBoundingClientRect();
+                    if (pr.width <= 0 || pr.height <= 0) continue;
+
+                    const items = Array.from(p.querySelectorAll('[role=""menuitem""], [role=""button""], button'));
+                    for (const it of items) {
+                        const r = it.getBoundingClientRect();
+                        if (r.width <= 0 || r.height <= 0) continue;
+                        if (it.getAttribute('aria-disabled') === 'true' || it.disabled) continue;
+
+                        const t = (it.innerText || '').trim().replace(/\s+/g, ' ');
+                        const a = (it.getAttribute('aria-label') || '').trim();
+                        if (/^(Rời nhóm|Rời khỏi nhóm|Leave group)(\s|$)/i.test(t) ||
+                            /^(Rời nhóm|Rời khỏi nhóm|Leave group)(\s|$)/i.test(a)) {
+                            it.setAttribute('data-fbap-leave-item', marker);
+                            return true;
+                        }
+                    }
+                }
+                return false;
+            }", leaveItemMarker);
+
+            if (!foundLeaveMenuItem)
+            {
+                try { await page.Keyboard.PressAsync("Escape"); } catch { }
+                throw new Exception("Đã mở menu nhưng không tìm thấy mục 'Rời nhóm'.");
+            }
+
+            var leaveMenuItem = page.Locator($"[data-fbap-leave-item='{leaveItemMarker}']").First;
+            await leaveMenuItem.ClickAsync(new LocatorClickOptions { Timeout = 5000 });
+            await Task.Delay(1500, ct);
+
+            // 3. Xác nhận trên hộp thoại hỏi 'Rời khỏi nhóm?' (hỗ trợ tối đa 2 bước xác nhận nếu có)
+            var leaveConfirmRegex = new Regex(@"^(Rời nhóm|Rời khỏi nhóm|Rời nhóm và xóa|Xác nhận|Đồng ý|Leave group|Leave|Confirm|Yes)(\s|$)", RegexOptions.IgnoreCase);
+            for (int step = 0; step < 2; step++)
+            {
+                var confirmDialog = await GetTopVisibleDialogAsync(page);
+                if (confirmDialog == null) break;
+
+                string? clicked = await TryClickDialogButtonAsync(confirmDialog, leaveConfirmRegex, ct);
+                if (clicked == null) break;
+
+                log($"  → Đã bấm xác nhận '{clicked}'...");
+                await Task.Delay(1800, ct);
+            }
+
+            group.StatusText = "Đã rời nhóm";
+            log($"  ✓ Đã rời nhóm thành công: {group.GroupName}");
+            return true;
         }
 
         private static async Task<string?> TryReadCurrentProfileNameAsync(IPage page)

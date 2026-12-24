@@ -11,9 +11,9 @@
             <Setter Property="BorderBrush" Value="#E5E7EB"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="CornerRadius" Value="12"/>
-            <Setter Property="Padding" Value="18"/>
-            <Setter Property="Margin" Value="0,0,16,16"/>
-            <Setter Property="Width" Value="370"/>
+            <Setter Property="Padding" Value="16"/>
+            <Setter Property="Margin" Value="0,0,14,14"/>
+            <Setter Property="Width" Value="355"/>
             <Style.Triggers>
                 <Trigger Property="IsMouseOver" Value="True">
                     <Setter Property="BorderBrush" Value="#93C5FD"/>
@@ -43,9 +43,38 @@
                 </Trigger>
             </Style.Triggers>
         </Style>
+
+        <Style x:Key="PlatformTabRadioStyle" TargetType="RadioButton">
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Margin" Value="0,0,8,0"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Foreground" Value="#374151"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="Bd" Background="White" BorderBrush="#D1D5DB" BorderThickness="1"
+                                CornerRadius="8" Padding="14,7">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="#93C5FD"/>
+                                <Setter TargetName="Bd" Property="Background" Value="#F8FAFC"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#2563EB"/>
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="#2563EB"/>
+                                <Setter Property="Foreground" Value="White"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </UserControl.Resources>
 
-    <Grid Margin="24,20">
+    <Grid Margin="22,18">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
@@ -53,20 +82,20 @@
         </Grid.RowDefinitions>
 
         <!-- HEADER MÀN HÌNH QUẢN LÝ TÍNH NĂNG -->
-        <Border Grid.Row="0" Background="White" BorderBrush="#E5E7EB" BorderThickness="1" CornerRadius="12" Padding="20,16" Margin="0,0,0,16">
+        <Border Grid.Row="0" Background="White" BorderBrush="#E5E7EB" BorderThickness="1" CornerRadius="12" Padding="20,14" Margin="0,0,0,12">
             <DockPanel>
                 <StackPanel DockPanel.Dock="Left" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <TextBlock Text="QUẢN LÝ TÍNH NĂNG" FontSize="20" FontWeight="Bold" Foreground="#111827" VerticalAlignment="Center"/>
+                        <TextBlock Text="QUẢN LÝ TÍNH NĂNG" FontSize="19" FontWeight="Bold" Foreground="#111827" VerticalAlignment="Center"/>
                         <Border Background="#EFF6FF" BorderBrush="#BFDBFE" BorderThickness="1" CornerRadius="10" Padding="8,2" Margin="10,0,0,0" VerticalAlignment="Center">
-                            <TextBlock x:Name="TxtFeatureStats" Text="1 tính năng sẵn sàng" FontSize="11.5" FontWeight="SemiBold" Foreground="#1D4ED8"/>
+                            <TextBlock x:Name="TxtFeatureStats" Text="4 tính năng sẵn sàng" FontSize="11.5" FontWeight="SemiBold" Foreground="#1D4ED8"/>
                         </Border>
                     </StackPanel>
-                    <TextBlock Text="Chọn tính năng bên dưới để mở giao diện thao tác. Bạn có thể bật/tắt trạng thái kích hoạt hoặc tìm nhanh theo tên."
-                               FontSize="12.5" Foreground="#6B7280" Margin="0,5,0,0"/>
+                    <TextBlock Text="Chọn nhóm nền tảng (Facebook, TikTok, YouTube) và mở tính năng bạn cần thao tác."
+                               FontSize="12.5" Foreground="#6B7280" Margin="0,4,0,0"/>
                 </StackPanel>
 
-                <!-- Tìm kiếm & lọc tính năng -->
+                <!-- Tìm kiếm & lọc trạng thái -->
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                     <Grid Width="230" Margin="0,0,8,0">
                         <TextBox x:Name="TxtSearchFeature" Height="34" VerticalContentAlignment="Center"
@@ -87,81 +116,117 @@
             </DockPanel>
         </Border>
 
-        <!-- TIÊU ĐỀ DANH SÁCH -->
-        <TextBlock Grid.Row="1" Text="DANH SÁCH TÍNH NĂNG" FontSize="12" FontWeight="Bold"
-                   Foreground="#6B7280" Margin="4,0,0,10"/>
+        <!-- THANH CHỌN NHÓM NỀN TẢNG: TẤT CẢ / FACEBOOK / TIKTOK / YOUTUBE -->
+        <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="2,0,0,14">
+            <RadioButton x:Name="RbPlatformAll" GroupName="PlatformTabs" Content="Tất cả nền tảng"
+                         IsChecked="True" Style="{StaticResource PlatformTabRadioStyle}" Click="PlatformTab_Click" Tag="all"/>
+            <RadioButton x:Name="RbPlatformFacebook" GroupName="PlatformTabs" Content="📘 Facebook"
+                         Style="{StaticResource PlatformTabRadioStyle}" Click="PlatformTab_Click" Tag="Facebook"/>
+            <RadioButton x:Name="RbPlatformTikTok" GroupName="PlatformTabs" Content="🎵 TikTok"
+                         Style="{StaticResource PlatformTabRadioStyle}" Click="PlatformTab_Click" Tag="TikTok"/>
+            <RadioButton x:Name="RbPlatformYouTube" GroupName="PlatformTabs" Content="▶️ YouTube"
+                         Style="{StaticResource PlatformTabRadioStyle}" Click="PlatformTab_Click" Tag="YouTube"/>
+        </StackPanel>
 
-        <!-- LƯỚI THẺ TÍNH NĂNG -->
+        <!-- DANH SÁCH CÁC NHÓM TÍNH NĂNG THEO NỀN TẢNG -->
         <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
             <StackPanel>
-                <ItemsControl x:Name="IcFeatures">
-                    <ItemsControl.ItemsPanel>
-                        <ItemsPanelTemplate>
-                            <WrapPanel Orientation="Horizontal"/>
-                        </ItemsPanelTemplate>
-                    </ItemsControl.ItemsPanel>
+                <ItemsControl x:Name="IcPlatformGroups">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
-                            <Border Style="{StaticResource FeatureCardStyle}"
-                                    MouseLeftButtonDown="FeatureCard_MouseLeftButtonDown"
-                                    Tag="{Binding}">
-                                <Grid>
-                                    <Grid.RowDefinitions>
-                                        <RowDefinition Height="Auto"/>
-                                        <RowDefinition Height="Auto"/>
-                                        <RowDefinition Height="Auto"/>
-                                        <RowDefinition Height="Auto"/>
-                                    </Grid.RowDefinitions>
-
-                                    <!-- Đầu thẻ: Icon + Tên + Trạng thái -->
-                                    <DockPanel Grid.Row="0" Margin="0,0,0,12">
-                                        <Border DockPanel.Dock="Left" Width="46" Height="46" CornerRadius="10"
-                                                Background="{Binding AccentLightColor}" Margin="0,0,12,0">
-                                            <TextBlock Text="{Binding IconGlyph}" FontSize="22"
-                                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            <StackPanel Margin="0,0,0,16">
+                                <!-- Tiêu đề nhóm nền tảng -->
+                                <Border Background="White" BorderBrush="#E5E7EB" BorderThickness="1" CornerRadius="10"
+                                        Padding="14,10" Margin="0,0,0,12">
+                                    <DockPanel VerticalAlignment="Center">
+                                        <Border DockPanel.Dock="Left" Width="4" Height="22" CornerRadius="2"
+                                                Background="{Binding AccentColor}" Margin="0,0,10,0"/>
+                                        <TextBlock DockPanel.Dock="Left" Text="{Binding IconGlyph}" FontSize="16"
+                                                   VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                        <TextBlock DockPanel.Dock="Left" Text="{Binding DisplayName}" FontSize="15"
+                                                   FontWeight="Bold" Foreground="#111827" VerticalAlignment="Center"/>
+                                        <Border DockPanel.Dock="Left" Background="{Binding BadgeBackground}" CornerRadius="10"
+                                                Padding="9,2" Margin="10,0,0,0" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding CountText}" FontSize="11.5" FontWeight="SemiBold"
+                                                       Foreground="{Binding BadgeForeground}"/>
                                         </Border>
-
-                                        <Border DockPanel.Dock="Right" VerticalAlignment="Top" CornerRadius="10"
-                                                Background="{Binding StatusBackground}" Padding="8,3" Margin="8,0,0,0">
-                                            <TextBlock Text="{Binding StatusText}" FontSize="11" FontWeight="SemiBold"
-                                                       Foreground="{Binding StatusForeground}"/>
-                                        </Border>
-
-                                        <StackPanel VerticalAlignment="Center">
-                                            <TextBlock Text="{Binding Name}" FontSize="16" FontWeight="Bold" Foreground="#111827"/>
-                                            <TextBlock Text="{Binding Subtitle}" FontSize="12" Foreground="#6B7280" Margin="0,2,0,0"
-                                                       TextTrimming="CharacterEllipsis"/>
-                                        </StackPanel>
+                                        <Grid/>
                                     </DockPanel>
+                                </Border>
 
-                                    <!-- Mô tả tính năng -->
-                                    <TextBlock Grid.Row="1" Text="{Binding Description}" TextWrapping="Wrap"
-                                               FontSize="12.5" Foreground="#374151" LineHeight="19"
-                                               MinHeight="57" Margin="0,0,0,12"/>
+                                <!-- Lưới thẻ tính năng thuộc nền tảng này -->
+                                <ItemsControl ItemsSource="{Binding Features}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <WrapPanel Orientation="Horizontal"/>
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Style="{StaticResource FeatureCardStyle}"
+                                                    MouseLeftButtonDown="FeatureCard_MouseLeftButtonDown"
+                                                    Tag="{Binding}">
+                                                <Grid>
+                                                    <Grid.RowDefinitions>
+                                                        <RowDefinition Height="Auto"/>
+                                                        <RowDefinition Height="Auto"/>
+                                                        <RowDefinition Height="Auto"/>
+                                                        <RowDefinition Height="Auto"/>
+                                                    </Grid.RowDefinitions>
 
-                                    <!-- Tóm tắt dữ liệu hiện có -->
-                                    <Border Grid.Row="2" Background="#F9FAFB" BorderBrush="#E5E7EB" BorderThickness="1"
-                                            CornerRadius="6" Padding="10,7" Margin="0,0,0,14">
-                                        <TextBlock Text="{Binding SummaryInfo}" FontSize="11.5" Foreground="#4B5563"
-                                                   TextTrimming="CharacterEllipsis"/>
-                                    </Border>
+                                                    <!-- Đầu thẻ -->
+                                                    <DockPanel Grid.Row="0" Margin="0,0,0,10">
+                                                        <Border DockPanel.Dock="Left" Width="44" Height="44" CornerRadius="10"
+                                                                Background="{Binding AccentLightColor}" Margin="0,0,12,0">
+                                                            <TextBlock Text="{Binding IconGlyph}" FontSize="21"
+                                                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                        </Border>
 
-                                    <!-- Chân thẻ: Bật/tắt + Nút mở -->
-                                    <DockPanel Grid.Row="3">
-                                        <CheckBox DockPanel.Dock="Left" Content="Kích hoạt"
-                                                  IsChecked="{Binding IsEnabled, Mode=TwoWay}"
-                                                  Visibility="{Binding IsAvailable, Converter={StaticResource BoolToVis}}"
-                                                  Click="FeatureToggle_Click"
-                                                  VerticalAlignment="Center" FontSize="12" Foreground="#374151"/>
+                                                        <Border DockPanel.Dock="Right" VerticalAlignment="Top" CornerRadius="10"
+                                                                Background="{Binding StatusBackground}" Padding="8,3" Margin="8,0,0,0">
+                                                            <TextBlock Text="{Binding StatusText}" FontSize="11" FontWeight="SemiBold"
+                                                                       Foreground="{Binding StatusForeground}"/>
+                                                        </Border>
 
-                                        <Button DockPanel.Dock="Right" HorizontalAlignment="Right"
-                                                Content="{Binding ActionButtonText}"
-                                                IsEnabled="{Binding CanOpen}"
-                                                Style="{StaticResource OpenFeatureButtonStyle}"
-                                                Click="BtnOpenFeature_Click" Tag="{Binding}"/>
-                                    </DockPanel>
-                                </Grid>
-                            </Border>
+                                                        <StackPanel VerticalAlignment="Center">
+                                                            <TextBlock Text="{Binding Name}" FontSize="15.5" FontWeight="Bold" Foreground="#111827"/>
+                                                            <TextBlock Text="{Binding Subtitle}" FontSize="11.5" Foreground="#6B7280" Margin="0,2,0,0"
+                                                                       TextTrimming="CharacterEllipsis"/>
+                                                        </StackPanel>
+                                                    </DockPanel>
+
+                                                    <!-- Mô tả -->
+                                                    <TextBlock Grid.Row="1" Text="{Binding Description}" TextWrapping="Wrap"
+                                                               FontSize="12" Foreground="#374151" LineHeight="18"
+                                                               MinHeight="54" Margin="0,0,0,10"/>
+
+                                                    <!-- Tóm tắt -->
+                                                    <Border Grid.Row="2" Background="#F9FAFB" BorderBrush="#E5E7EB" BorderThickness="1"
+                                                            CornerRadius="6" Padding="9,6" Margin="0,0,0,12">
+                                                        <TextBlock Text="{Binding SummaryInfo}" FontSize="11.5" Foreground="#4B5563"
+                                                                   TextTrimming="CharacterEllipsis"/>
+                                                    </Border>
+
+                                                    <!-- Chân thẻ -->
+                                                    <DockPanel Grid.Row="3">
+                                                        <CheckBox DockPanel.Dock="Left" Content="Kích hoạt"
+                                                                  IsChecked="{Binding IsEnabled, Mode=TwoWay}"
+                                                                  Visibility="{Binding IsAvailable, Converter={StaticResource BoolToVis}}"
+                                                                  Click="FeatureToggle_Click"
+                                                                  VerticalAlignment="Center" FontSize="12" Foreground="#374151"/>
+
+                                                        <Button DockPanel.Dock="Right" HorizontalAlignment="Right"
+                                                                Content="{Binding ActionButtonText}"
+                                                                IsEnabled="{Binding CanOpen}"
+                                                                Style="{StaticResource OpenFeatureButtonStyle}"
+                                                                Click="BtnOpenFeature_Click" Tag="{Binding}"/>
+                                                    </DockPanel>
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>

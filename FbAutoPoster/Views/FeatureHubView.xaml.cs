@@ -12,6 +12,7 @@ namespace FbAutoPoster.Views
     public partial class FeatureHubView : UserControl
     {
         private readonly ObservableCollection<FeatureItem> _allFeatures = new();
+        private string _selectedPlatformTag = "all";
 
         public event Action<FeatureItem>? FeatureSelected;
 
@@ -26,14 +27,29 @@ namespace FbAutoPoster.Views
             foreach (var f in features)
                 _allFeatures.Add(f);
 
+            UpdatePlatformTabLabels();
             ApplyFilter();
             UpdateHeaderStats();
         }
 
         public void RefreshView()
         {
+            UpdatePlatformTabLabels();
             ApplyFilter();
             UpdateHeaderStats();
+        }
+
+        private void UpdatePlatformTabLabels()
+        {
+            int fbAvail = _allFeatures.Count(f => f.Platform == FeaturePlatform.Facebook && f.IsAvailable);
+            int ttAvail = _allFeatures.Count(f => f.Platform == FeaturePlatform.TikTok && f.IsAvailable);
+            int ytAvail = _allFeatures.Count(f => f.Platform == FeaturePlatform.YouTube && f.IsAvailable);
+            int totalAvail = fbAvail + ttAvail + ytAvail;
+
+            RbPlatformAll.Content = $"Tất cả nền tảng ({totalAvail})";
+            RbPlatformFacebook.Content = $"📘 Facebook ({fbAvail})";
+            RbPlatformTikTok.Content = $"🎵 TikTok ({ttAvail})";
+            RbPlatformYouTube.Content = $"▶️ YouTube ({ytAvail})";
         }
 
         private void UpdateHeaderStats()
@@ -45,7 +61,7 @@ namespace FbAutoPoster.Views
 
         private void ApplyFilter()
         {
-            if (IcFeatures == null || CboFilter == null || TxtSearchFeature == null) return;
+            if (IcPlatformGroups == null || CboFilter == null || TxtSearchFeature == null) return;
 
             string keyword = TxtSearchFeature.Text.Trim();
             TxtSearchPlaceholder.Visibility = string.IsNullOrEmpty(keyword)
@@ -55,6 +71,11 @@ namespace FbAutoPoster.Views
             string filterTag = (CboFilter.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "all";
 
             IEnumerable<FeatureItem> query = _allFeatures;
+
+            if (_selectedPlatformTag != "all" && Enum.TryParse<FeaturePlatform>(_selectedPlatformTag, out var chosenPlatform))
+            {
+                query = query.Where(f => f.Platform == chosenPlatform);
+            }
 
             if (filterTag == "enabled")
                 query = query.Where(f => f.IsAvailable && f.IsEnabled);
@@ -66,12 +87,75 @@ namespace FbAutoPoster.Views
                 query = query.Where(f =>
                     f.Name.Contains(keyword, StringComparison.OrdinalIgnoreCase) ||
                     f.Subtitle.Contains(keyword, StringComparison.OrdinalIgnoreCase) ||
-                    f.Description.Contains(keyword, StringComparison.OrdinalIgnoreCase));
+                    f.Description.Contains(keyword, StringComparison.OrdinalIgnoreCase) ||
+                    f.Platform.ToString().Contains(keyword, StringComparison.OrdinalIgnoreCase));
             }
 
-            var filtered = query.ToList();
-            IcFeatures.ItemsSource = filtered;
-            TxtEmptyState.Visibility = filtered.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            var filteredList = query.ToList();
+            var sections = new List<FeaturePlatformGroup>();
+
+            foreach (var platform in new[] { FeaturePlatform.Facebook, FeaturePlatform.TikTok, FeaturePlatform.YouTube })
+            {
+                var items = filteredList.Where(f => f.Platform == platform).ToList();
+                if (items.Count == 0) continue;
+
+                sections.Add(CreatePlatformSection(platform, items));
+            }
+
+            IcPlatformGroups.ItemsSource = sections;
+            TxtEmptyState.Visibility = sections.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private static FeaturePlatformGroup CreatePlatformSection(FeaturePlatform platform, List<FeatureItem> items)
+        {
+            int availCount = items.Count(x => x.IsAvailable);
+            string countText = availCount > 0 ? $"{availCount} tính năng sẵn sàng" : "Sắp ra mắt";
+
+            return platform switch
+            {
+                FeaturePlatform.Facebook => new FeaturePlatformGroup
+                {
+                    Platform = platform,
+                    DisplayName = "Facebook",
+                    IconGlyph = "📘",
+                    AccentColor = "#1877F2",
+                    BadgeBackground = "#EFF6FF",
+                    BadgeForeground = "#1D4ED8",
+                    CountText = countText,
+                    Features = items
+                },
+                FeaturePlatform.TikTok => new FeaturePlatformGroup
+                {
+                    Platform = platform,
+                    DisplayName = "TikTok",
+                    IconGlyph = "🎵",
+                    AccentColor = "#111827",
+                    BadgeBackground = "#FDF2F8",
+                    BadgeForeground = "#BE185D",
+                    CountText = countText,
+                    Features = items
+                },
+                _ => new FeaturePlatformGroup
+                {
+                    Platform = platform,
+                    DisplayName = "YouTube",
+                    IconGlyph = "▶️",
+                    AccentColor = "#DC2626",
+                    BadgeBackground = "#FEF2F2",
+                    BadgeForeground = "#B91C1C",
+                    CountText = countText,
+                    Features = items
+                }
+            };
+        }
+
+        private void PlatformTab_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is RadioButton rb && rb.Tag is string tag)
+            {
+                _selectedPlatformTag = tag;
+                ApplyFilter();
+            }
         }
 
         private void TxtSearchFeature_TextChanged(object sender, TextChangedEventArgs e)

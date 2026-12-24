@@ -27,3 +27,17 @@
 [1223/175550.835:WARNING:viz_main_impl.cc(85)] VizNullHypothesis is disabled (not a warning)
 [1223/175555.808:WARNING:dns_config_service_win.cc(605)] Failed to read DnsConfig.
 [1223/175605.821:WARNING:dns_config_service_win.cc(605)] Failed to read DnsConfig.
+[1223/182322.768:WARNING:dns_config_service_win.cc(605)] Failed to read DnsConfig.
+[1223/182322.842:WARNING:viz_main_impl.cc(85)] VizNullHypothesis is disabled (not a warning)
+[1223/182323.372:WARNING:dns_config_service_win.cc(605)] Failed to read DnsConfig.
+[1223/182328.379:WARNING:dns_config_service_win.cc(605)] Failed to read DnsConfig.
+[1223/182338.394:WARNING:dns_config_service_win.cc(605)] Failed to read DnsConfig.
+[1223/182358.403:WARNING:dns_config_service_win.cc(605)] Failed to read DnsConfig.
+[1223/182533.817:WARNING:dns_config_service_win.cc(605)] Failed to read DnsConfig.
+[1223/182533.857:WARNING:viz_main_impl.cc(85)] VizNullHypothesis is disabled (not a warning)
+[1223/182538.839:WARNING:dns_config_service_win.cc(605)] Failed to read DnsConfig.
+[1223/182548.846:WARNING:dns_config_service_win.cc(605)] Failed to read DnsConfig.
+[1224/092046.140:WARNING:dns_config_service_win.cc(605)] Failed to read DnsConfig.
+[1224/092046.665:WARNING:viz_main_impl.cc(85)] VizNullHypothesis is disabled (not a warning)
+[1224/092051.158:WARNING:dns_config_service_win.cc(605)] Failed to read DnsConfig.
+[1224/092101.166:WARNING:dns_config_service_win.cc(605)] Failed to read DnsConfig.
