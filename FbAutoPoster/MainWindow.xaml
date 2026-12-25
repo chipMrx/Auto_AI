@@ -2,46 +2,77 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Auto Poster — Quản lý tính năng"
-        Height="840" Width="1360" MinHeight="680" MinWidth="1120"
+        Height="600" Width="1024" MaxHeight="600" MaxWidth="1024" MinHeight="500" MinWidth="820"
         WindowStartupLocation="CenterScreen" Background="#F3F4F6"
         Closing="MainWindow_Closing">
 
     <Grid>
         <Grid.RowDefinitions>
-            <RowDefinition Height="50"/>
+            <RowDefinition Height="42"/>
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
-        <!-- THANH ĐIỀU HƯỚNG TRÊN CÙNG -->
-        <Border Grid.Row="0" Background="White" BorderBrush="#E5E7EB" BorderThickness="0,0,0,1" Padding="14,0">
+        <!-- THANH ĐIỀU HƯỚNG DUY NHẤT Ở TRÊN CÙNG -->
+        <Border Grid.Row="0" Background="White" BorderBrush="#E5E7EB" BorderThickness="0,0,0,1" Padding="10,0">
             <DockPanel VerticalAlignment="Center">
-                <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button x:Name="BtnBackToHub" Content="← Quản lý tính năng"
-                            Click="BtnBackToHub_Click" Visibility="Collapsed"
-                            Margin="0,0,12,0" Padding="10,5" FontSize="12.5" FontWeight="SemiBold"
-                            Background="#F9FAFB" BorderBrush="#D1D5DB" Foreground="#1F2937"/>
-
-                    <Border Background="#2563EB" CornerRadius="6" Padding="8,4" Margin="0,0,10,0" VerticalAlignment="Center">
-                        <TextBlock Text="AP" Foreground="White" FontWeight="Bold" FontSize="12"/>
-                    </Border>
-
-                    <TextBlock Text="Auto Poster" FontSize="15" FontWeight="Bold" Foreground="#111827" VerticalAlignment="Center"/>
-                    <TextBlock x:Name="TxtBreadcrumbSep" Text="›" FontSize="15" Foreground="#9CA3AF" Margin="8,0" VerticalAlignment="Center"/>
-                    <TextBlock x:Name="TxtCurrentSection" Text="Quản lý tính năng" FontSize="14" FontWeight="SemiBold" Foreground="#2563EB" VerticalAlignment="Center"/>
-                </StackPanel>
-
-                <!-- Trạng thái tác vụ đang chạy -->
+                <!-- Phải: Trạng thái tác vụ + Cụm Đăng nhập / Đăng xuất / Đồng bộ nhóm -->
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <TextBlock x:Name="TxtMenuOpStatus" Visibility="Collapsed"
+                               FontSize="11" Foreground="#4B5563" VerticalAlignment="Center"
+                               Margin="0,0,6,0" MaxWidth="165" TextTrimming="CharacterEllipsis"/>
+
+                    <Button x:Name="BtnCancelMenuOp" Content="Dừng" Click="BtnCancelMenuOp_Click"
+                            Visibility="Collapsed" Padding="8,3" FontSize="11" FontWeight="Bold"
+                            Background="#DC2626" BorderBrush="#DC2626" Foreground="White" Margin="0,0,6,0"/>
+
                     <Border x:Name="BadgeRunningStatus" Visibility="Collapsed"
                             Background="#FEF3C7" BorderBrush="#FCD34D" BorderThickness="1"
-                            CornerRadius="10" Padding="10,4" Margin="0,0,8,0">
-                        <TextBlock x:Name="TxtRunningStatus" Text="● Đang chạy tác vụ..." FontSize="11.5" FontWeight="SemiBold" Foreground="#B45309"/>
+                            CornerRadius="9" Padding="7,3" Margin="0,0,6,0">
+                        <TextBlock x:Name="TxtRunningStatus" Text="● Đang chạy..." FontSize="11" FontWeight="SemiBold" Foreground="#B45309"/>
                     </Border>
+
+                    <!-- Cụm tài khoản & đồng bộ cho màn hình chi tiết chức năng -->
+                    <StackPanel x:Name="PanelDetailAuthBar" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed">
+                        <Border x:Name="BadgeDetailLoginStatus" Background="#F3F4F6" CornerRadius="9"
+                                Padding="7,3" Margin="0,0,6,0" VerticalAlignment="Center">
+                            <TextBlock x:Name="TxtDetailLoginStatus" Text="○ Chưa đăng nhập" FontSize="11" FontWeight="SemiBold"
+                                       Foreground="#6B7280" MaxWidth="165" TextTrimming="CharacterEllipsis"/>
+                        </Border>
+
+                        <Button x:Name="BtnDetailLogin" Content="Đăng nhập" Click="BtnDetailLogin_Click"
+                                Padding="8,3" FontSize="11.5" FontWeight="SemiBold" Margin="0,0,5,0"
+                                Background="#EEF2FF" BorderBrush="#C7D2FE" Foreground="#3730A3"/>
+
+                        <Button x:Name="BtnDetailLogout" Content="Đăng xuất" Click="BtnDetailLogout_Click"
+                                Padding="8,3" FontSize="11.5" FontWeight="SemiBold" Margin="0,0,5,0"
+                                Background="#FEF2F2" BorderBrush="#FECACA" Foreground="#DC2626"/>
+
+                        <Button x:Name="BtnDetailSyncGroups" Content="Đồng bộ nhóm" Click="BtnDetailSyncGroups_Click"
+                                Padding="8,3" FontSize="11.5" FontWeight="SemiBold"
+                                Background="#ECFDF5" BorderBrush="#A7F3D0" Foreground="#065F46"/>
+                    </StackPanel>
+                </StackPanel>
+
+                <!-- Trái: Quay lại Dashboard + Brand + Breadcrumb -->
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="BtnBackToHub" Content="← Dashboard"
+                            Click="BtnBackToHub_Click" Visibility="Collapsed"
+                            Margin="0,0,8,0" Padding="8,3" FontSize="11.5" FontWeight="SemiBold"
+                            Background="#F9FAFB" BorderBrush="#D1D5DB" Foreground="#1F2937"/>
+
+                    <Border Background="#2563EB" CornerRadius="5" Padding="6,3" Margin="0,0,7,0" VerticalAlignment="Center">
+                        <TextBlock Text="AP" Foreground="White" FontWeight="Bold" FontSize="11"/>
+                    </Border>
+
+                    <TextBlock Text="Auto Poster" FontSize="14" FontWeight="Bold" Foreground="#111827" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="TxtBreadcrumbSep" Text="›" FontSize="14" Foreground="#9CA3AF" Margin="6,0" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="TxtCurrentSection" Text="Quản lý tính năng" FontSize="13" FontWeight="SemiBold"
+                               Foreground="#2563EB" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                 </StackPanel>
             </DockPanel>
         </Border>
 
-        <!-- KHU VỰC HIỂN THỊ MÀN HÌNH HIỆN TẠI (FEATURE HUB HOẶC TÍNH NĂNG ĐANG CHỌN) -->
+        <!-- KHU VỰC HIỂN THỊ DASHBOARD HOẶC CHI TIẾT TÍNH NĂNG -->
         <ContentControl x:Name="MainContentHost" Grid.Row="1"/>
     </Grid>
 </Window>

@@ -3,59 +3,55 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              Background="#F3F4F6">
 
-    <Grid Margin="12">
+    <Grid Margin="8">
         <Grid.RowDefinitions>
             <RowDefinition Height="*"/>
-            <RowDefinition Height="135"/>
+            <RowDefinition Height="86"/>
         </Grid.RowDefinitions>
 
         <!-- KHU VỰC CHÍNH: 2 CỘT (BẢNG NHÓM + CẤU HÌNH ĐI DẠO) -->
         <Grid Grid.Row="0">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="380"/>
+                <ColumnDefinition Width="310"/>
             </Grid.ColumnDefinitions>
 
             <!-- CỘT TRÁI: BẢNG NHÓM VỚI CHECKBOX LIKE / FOLLOW / COMMENT -->
-            <Border Grid.Column="0" Background="White" BorderBrush="#E5E7EB" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,10,0">
+            <Border Grid.Column="0" Background="White" BorderBrush="#E5E7EB" BorderThickness="1" CornerRadius="8" Padding="8" Margin="0,0,8,0">
                 <DockPanel>
                     <!-- Header bảng -->
-                    <StackPanel DockPanel.Dock="Top" Margin="0,0,0,8">
-                        <DockPanel Margin="0,0,0,8">
+                    <StackPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                        <DockPanel Margin="0,0,0,5">
                             <StackPanel DockPanel.Dock="Left" VerticalAlignment="Center">
-                                <TextBlock Text="1. BẢNG NHÓM ĐI DẠO &amp; HÀNH ĐỘNG TƯƠNG TÁC" FontWeight="Bold" FontSize="13.5" Foreground="#111827"/>
-                                <TextBlock x:Name="TxtSelectedSummary" Text="Đã chọn: 0 nhóm" FontSize="11.5" FontWeight="SemiBold" Foreground="#2563EB" Margin="0,2,0,0"/>
+                                <TextBlock Text="1. BẢNG NHÓM ĐI DẠO &amp; TƯƠNG TÁC" FontWeight="Bold" FontSize="12" Foreground="#111827"/>
+                                <TextBlock x:Name="TxtSelectedSummary" Text="Đã chọn: 0 nhóm" FontSize="11" FontWeight="SemiBold" Foreground="#2563EB" Margin="0,1,0,0"/>
                             </StackPanel>
 
                             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                                <Button x:Name="BtnLoginFb" Content="Đăng nhập FB" Click="BtnLoginFb_Click" FontSize="12" Margin="0,0,6,0"
-                                        Background="#EEF2FF" BorderBrush="#C7D2FE" Foreground="#3730A3" FontWeight="SemiBold"/>
-                                <Button x:Name="BtnSyncGroups" Content="Đồng bộ nhóm" Click="BtnSyncGroups_Click" FontSize="12" Margin="0,0,6,0"
-                                        Background="#ECFDF5" BorderBrush="#A7F3D0" Foreground="#065F46" FontWeight="SemiBold"/>
-                                <Button Content="Nạp lại DS" Click="BtnReloadGroups_Click" FontSize="12"
+                                <Button Content="Nạp lại DS" Click="BtnReloadGroups_Click" FontSize="11" Padding="7,3"
                                         ToolTip="Nạp lại danh sách nhóm &amp; tư cách mới nhất từ dữ liệu đã lưu"/>
                             </StackPanel>
                         </DockPanel>
 
                         <!-- Thanh tìm kiếm + Checkbox tổng cho 3 hành động Like / Follow / Comment -->
-                        <Border Background="#F9FAFB" BorderBrush="#E5E7EB" BorderThickness="1" CornerRadius="6" Padding="10,7">
+                        <Border Background="#F9FAFB" BorderBrush="#E5E7EB" BorderThickness="1" CornerRadius="6" Padding="7,5">
                             <DockPanel>
-                                <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBox x:Name="TxtSearchGroup" Width="210" Height="28" VerticalContentAlignment="Center"
-                                             TextChanged="TxtSearchGroup_TextChanged" Margin="0,0,8,0"
-                                             ToolTip="Nhập từ khóa để lọc nhóm"/>
-                                    <Button Content="Chọn hết" Click="BtnSelectAllGroups_Click" Padding="8,4" FontSize="11.5" Margin="0,0,4,0"/>
-                                    <Button Content="Bỏ chọn" Click="BtnDeselectAllGroups_Click" Padding="8,4" FontSize="11.5"/>
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                    <TextBlock Text="Nhanh:" FontSize="11" FontWeight="SemiBold" Foreground="#4B5563" VerticalAlignment="Center" Margin="6,0,6,0"/>
+                                    <CheckBox x:Name="ChkAllLike" Content="Like" IsChecked="True" Click="ChkAllLike_Click"
+                                              FontSize="11.5" FontWeight="SemiBold" Foreground="#2563EB" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                    <CheckBox x:Name="ChkAllFollow" Content="Follow" IsChecked="False" Click="ChkAllFollow_Click"
+                                              FontSize="11.5" FontWeight="SemiBold" Foreground="#7C3AED" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                    <CheckBox x:Name="ChkAllComment" Content="Comment" IsChecked="False" Click="ChkAllComment_Click"
+                                              FontSize="11.5" FontWeight="SemiBold" Foreground="#059669" VerticalAlignment="Center"/>
                                 </StackPanel>
 
-                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                                    <TextBlock Text="Bật/tắt nhanh:" FontSize="11.5" FontWeight="SemiBold" Foreground="#4B5563" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                                    <CheckBox x:Name="ChkAllLike" Content="Like" IsChecked="True" Click="ChkAllLike_Click"
-                                              FontSize="12" FontWeight="SemiBold" Foreground="#2563EB" VerticalAlignment="Center" Margin="0,0,12,0"/>
-                                    <CheckBox x:Name="ChkAllFollow" Content="Follow" IsChecked="False" Click="ChkAllFollow_Click"
-                                              FontSize="12" FontWeight="SemiBold" Foreground="#7C3AED" VerticalAlignment="Center" Margin="0,0,12,0"/>
-                                    <CheckBox x:Name="ChkAllComment" Content="Comment" IsChecked="False" Click="ChkAllComment_Click"
-                                              FontSize="12" FontWeight="SemiBold" Foreground="#059669" VerticalAlignment="Center"/>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBox x:Name="TxtSearchGroup" Width="155" Height="25" VerticalContentAlignment="Center" FontSize="11.5"
+                                             TextChanged="TxtSearchGroup_TextChanged" Margin="0,0,6,0"
+                                             ToolTip="Nhập từ khóa để lọc nhóm"/>
+                                    <Button Content="Chọn hết" Click="BtnSelectAllGroups_Click" Padding="6,2" FontSize="11" Margin="0,0,4,0"/>
+                                    <Button Content="Bỏ chọn" Click="BtnDeselectAllGroups_Click" Padding="6,2" FontSize="11"/>
                                 </StackPanel>
                             </DockPanel>
                         </Border>
@@ -75,14 +71,14 @@
                               RowBackground="White"
                               AlternatingRowBackground="#FAFAFA"
                               SelectionMode="Single"
-                              RowHeight="36">
+                              RowHeight="30">
                         <DataGrid.ColumnHeaderStyle>
                             <Style TargetType="DataGridColumnHeader">
                                 <Setter Property="Background" Value="#F3F4F6"/>
                                 <Setter Property="Foreground" Value="#374151"/>
                                 <Setter Property="FontWeight" Value="SemiBold"/>
-                                <Setter Property="FontSize" Value="12"/>
-                                <Setter Property="Padding" Value="8,7"/>
+                                <Setter Property="FontSize" Value="11.5"/>
+                                <Setter Property="Padding" Value="5,5"/>
                                 <Setter Property="BorderBrush" Value="#E5E7EB"/>
                                 <Setter Property="BorderThickness" Value="0,0,0,1"/>
                                 <Setter Property="HorizontalContentAlignment" Value="Center"/>
@@ -90,7 +86,7 @@
                         </DataGrid.ColumnHeaderStyle>
 
                         <DataGrid.Columns>
-                            <DataGridTemplateColumn Header="Chọn" Width="56">
+                            <DataGridTemplateColumn Header="Chọn" Width="44">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
                                         <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
@@ -109,13 +105,13 @@
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
                                         <TextBlock Text="{Binding GroupName}" VerticalAlignment="Center"
-                                                   TextTrimming="CharacterEllipsis" Margin="6,0" FontSize="12.5"
+                                                   TextTrimming="CharacterEllipsis" Margin="5,0" FontSize="11.5"
                                                    ToolTip="{Binding GroupUrl}"/>
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
 
-                            <DataGridTemplateColumn Header="Like" Width="64">
+                            <DataGridTemplateColumn Header="Like" Width="48">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
                                         <CheckBox IsChecked="{Binding DoLike, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
@@ -125,7 +121,7 @@
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
 
-                            <DataGridTemplateColumn Header="Follow" Width="68">
+                            <DataGridTemplateColumn Header="Follow" Width="54">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
                                         <CheckBox IsChecked="{Binding DoFollow, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
@@ -135,7 +131,7 @@
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
 
-                            <DataGridTemplateColumn Header="Comment" Width="80">
+                            <DataGridTemplateColumn Header="Comment" Width="66">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
                                         <CheckBox IsChecked="{Binding DoComment, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
@@ -145,7 +141,7 @@
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
 
-                            <DataGridTemplateColumn Header="Trạng thái" Width="210">
+                            <DataGridTemplateColumn Header="Trạng thái" Width="145">
                                 <DataGridTemplateColumn.HeaderStyle>
                                     <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource {x:Type DataGridColumnHeader}}">
                                         <Setter Property="HorizontalContentAlignment" Value="Left"/>
@@ -154,7 +150,7 @@
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
                                         <TextBlock Text="{Binding StatusText}" VerticalAlignment="Center"
-                                                   TextTrimming="CharacterEllipsis" Margin="6,0" FontSize="11.5"
+                                                   TextTrimming="CharacterEllipsis" Margin="5,0" FontSize="11"
                                                    Foreground="#059669" ToolTip="{Binding StatusText}"/>
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
@@ -165,94 +161,95 @@
             </Border>
 
             <!-- CỘT PHẢI: CẤU HÌNH ĐI DẠO & ĐIỀU KHIỂN -->
-            <Border Grid.Column="1" Background="White" BorderBrush="#E5E7EB" BorderThickness="1" CornerRadius="8" Padding="12">
+            <Border Grid.Column="1" Background="White" BorderBrush="#E5E7EB" BorderThickness="1" CornerRadius="8" Padding="8">
                 <DockPanel>
                     <!-- Nút điều khiển dưới cùng -->
-                    <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
-                        <Button Content="Lưu cấu hình đi dạo" Click="BtnSaveConfig_Click" Height="32" Margin="0,0,0,8"
-                                Background="#EFF6FF" BorderBrush="#BFDBFE" Foreground="#1D4ED8" FontWeight="SemiBold" FontSize="12"/>
+                    <StackPanel DockPanel.Dock="Bottom" Margin="0,6,0,0">
+                        <Button Content="Lưu cấu hình đi dạo" Click="BtnSaveConfig_Click" Height="27" Margin="0,0,0,5"
+                                Background="#EFF6FF" BorderBrush="#BFDBFE" Foreground="#1D4ED8" FontWeight="SemiBold" FontSize="11.5"/>
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="6"/>
+                                <ColumnDefinition Width="5"/>
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
                             <Button x:Name="BtnStartStroll" Grid.Column="0" Content="BẮT ĐẦU ĐI DẠO"
-                                    Click="BtnStartStroll_Click" Height="42"
-                                    Background="#16A34A" BorderBrush="#16A34A" Foreground="White" FontWeight="Bold" FontSize="13"/>
-                            <Button x:Name="BtnStopStroll" Grid.Column="2" Content="DỪNG" Width="74" Height="42"
-                                    Click="BtnStopStroll_Click" IsEnabled="False"
+                                    Click="BtnStartStroll_Click" Height="34"
+                                    Background="#16A34A" BorderBrush="#16A34A" Foreground="White" FontWeight="Bold" FontSize="12"/>
+                            <Button x:Name="BtnStopStroll" Grid.Column="2" Content="DỪNG" Width="58" Height="34"
+                                    Click="BtnStopStroll_Click" IsEnabled="False" FontSize="11.5"
                                     Background="#DC2626" BorderBrush="#DC2626" Foreground="White" FontWeight="Bold"/>
                         </Grid>
                     </StackPanel>
 
                     <ScrollViewer VerticalScrollBarVisibility="Auto">
                         <StackPanel>
-                            <TextBlock Text="2. CẤU HÌNH ĐI DẠO" FontWeight="Bold" FontSize="13.5" Foreground="#111827" Margin="0,0,0,10"/>
+                            <TextBlock Text="2. CẤU HÌNH ĐI DẠO" FontWeight="Bold" FontSize="12" Foreground="#111827" Margin="0,0,0,6"/>
 
                             <!-- Tư cách đi dạo -->
-                            <TextBlock Text="Tư cách đi dạo (Cá nhân / Fanpage):" FontWeight="SemiBold" FontSize="12" Foreground="#374151" Margin="0,0,0,4"/>
-                            <ComboBox x:Name="CboIdentity" DisplayMemberPath="DisplayName" Height="32" VerticalContentAlignment="Center" Margin="0,0,0,12"/>
+                            <TextBlock Text="Tư cách đi dạo (Cá nhân / Fanpage):" FontWeight="SemiBold" FontSize="11.5" Foreground="#374151" Margin="0,0,0,3"/>
+                            <ComboBox x:Name="CboIdentity" DisplayMemberPath="DisplayName" Height="26" VerticalContentAlignment="Center" FontSize="11.5" Margin="0,0,0,8"/>
 
                             <!-- Danh sách Comment dạo -->
-                            <DockPanel Margin="0,0,0,4">
-                                <TextBlock Text="Mẫu Comment dạo (mỗi dòng 1 câu):" FontWeight="SemiBold" FontSize="12" Foreground="#374151"/>
-                                <TextBlock x:Name="TxtCommentCount" Text="0 mẫu" HorizontalAlignment="Right" FontSize="11" Foreground="#6B7280"/>
+                            <DockPanel Margin="0,0,0,3">
+                                <TextBlock Text="Mẫu Comment dạo (mỗi dòng 1 câu):" FontWeight="SemiBold" FontSize="11.5" Foreground="#374151"/>
+                                <TextBlock x:Name="TxtCommentCount" Text="0 mẫu" HorizontalAlignment="Right" FontSize="10.5" Foreground="#6B7280"/>
                             </DockPanel>
                             <TextBox x:Name="TxtComments"
                                      AcceptsReturn="True"
                                      TextWrapping="Wrap"
                                      VerticalScrollBarVisibility="Auto"
-                                     Height="115"
-                                     FontSize="12.5"
-                                     Padding="8"
+                                     Height="68"
+                                     FontSize="11.5"
+                                     Padding="6"
                                      TextChanged="TxtComments_TextChanged"
-                                     Margin="0,0,0,12"/>
+                                     Margin="0,0,0,8"/>
 
                             <!-- Điều kiện dừng mỗi nhóm -->
-                            <Border Background="#F9FAFB" BorderBrush="#E5E7EB" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,10">
+                            <Border Background="#F9FAFB" BorderBrush="#E5E7EB" BorderThickness="1" CornerRadius="6" Padding="8" Margin="0,0,0,4">
                                 <StackPanel>
-                                    <TextBlock Text="Điều kiện chuyển nhóm (đạt điều kiện nào trước sẽ chuyển):"
-                                               FontWeight="SemiBold" FontSize="11.5" Foreground="#111827" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                                    <TextBlock Text="Điều kiện chuyển nhóm (đạt điều kiện nào trước):"
+                                               FontWeight="SemiBold" FontSize="11" Foreground="#111827" TextWrapping="Wrap" Margin="0,0,0,6"/>
 
-                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                                        <TextBlock Text="Lướt mỗi nhóm (phút):" VerticalAlignment="Center" FontSize="12" Width="155"/>
-                                        <TextBox x:Name="TxtMinMinutes" Text="3" Width="46" Height="26" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"/>
-                                        <TextBlock Text="–" Margin="6,0" VerticalAlignment="Center"/>
-                                        <TextBox x:Name="TxtMaxMinutes" Text="5" Width="46" Height="26" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"/>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
+                                        <TextBlock Text="Lướt mỗi nhóm (phút):" VerticalAlignment="Center" FontSize="11.5" Width="136"/>
+                                        <TextBox x:Name="TxtMinMinutes" Text="3" Width="38" Height="23" FontSize="11.5" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"/>
+                                        <TextBlock Text="–" Margin="4,0" VerticalAlignment="Center"/>
+                                        <TextBox x:Name="TxtMaxMinutes" Text="5" Width="38" Height="23" FontSize="11.5" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"/>
                                     </StackPanel>
 
-                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                                        <TextBlock Text="Hoặc tối đa số bài đầu:" VerticalAlignment="Center" FontSize="12" Width="155"/>
-                                        <TextBox x:Name="TxtMaxPosts" Text="10" Width="46" Height="26" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"/>
-                                        <TextBlock Text="bài / nhóm" Margin="6,0,0,0" VerticalAlignment="Center" FontSize="12" Foreground="#4B5563"/>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
+                                        <TextBlock Text="Tối đa số bài đầu:" VerticalAlignment="Center" FontSize="11.5" Width="136"/>
+                                        <TextBox x:Name="TxtMaxPosts" Text="10" Width="38" Height="23" FontSize="11.5" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"/>
+                                        <TextBlock Text="bài/nhóm" Margin="5,0,0,0" VerticalAlignment="Center" FontSize="11" Foreground="#4B5563"/>
                                     </StackPanel>
 
-                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                                        <TextBlock Text="Nghỉ giữa các bài (giây):" VerticalAlignment="Center" FontSize="12" Width="155"/>
-                                        <TextBox x:Name="TxtMinPostDelay" Text="5" Width="46" Height="26" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"/>
-                                        <TextBlock Text="–" Margin="6,0" VerticalAlignment="Center"/>
-                                        <TextBox x:Name="TxtMaxPostDelay" Text="12" Width="46" Height="26" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"/>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
+                                        <TextBlock Text="Nghỉ giữa bài (giây):" VerticalAlignment="Center" FontSize="11.5" Width="136"/>
+                                        <TextBox x:Name="TxtMinPostDelay" Text="5" Width="38" Height="23" FontSize="11.5" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"/>
+                                        <TextBlock Text="–" Margin="4,0" VerticalAlignment="Center"/>
+                                        <TextBox x:Name="TxtMaxPostDelay" Text="12" Width="38" Height="23" FontSize="11.5" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"/>
                                     </StackPanel>
 
-                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                                        <TextBlock Text="Nghỉ chuyển nhóm (giây):" VerticalAlignment="Center" FontSize="12" Width="155"/>
-                                        <TextBox x:Name="TxtMinGroupDelay" Text="15" Width="46" Height="26" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"/>
-                                        <TextBlock Text="–" Margin="6,0" VerticalAlignment="Center"/>
-                                        <TextBox x:Name="TxtMaxGroupDelay" Text="35" Width="46" Height="26" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"/>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
+                                        <TextBlock Text="Nghỉ chuyển nhóm (s):" VerticalAlignment="Center" FontSize="11.5" Width="136"/>
+                                        <TextBox x:Name="TxtMinGroupDelay" Text="15" Width="38" Height="23" FontSize="11.5" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"/>
+                                        <TextBlock Text="–" Margin="4,0" VerticalAlignment="Center"/>
+                                        <TextBox x:Name="TxtMaxGroupDelay" Text="35" Width="38" Height="23" FontSize="11.5" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"/>
                                     </StackPanel>
 
-                                    <DockPanel Margin="0,0,0,8">
-                                        <TextBlock Text="Trình duyệt:" VerticalAlignment="Center" FontSize="12" Margin="0,0,8,0"/>
-                                        <ComboBox x:Name="CboBrowser" Height="26" SelectedIndex="0" FontSize="12">
+                                    <DockPanel Margin="0,0,0,6">
+                                        <TextBlock Text="Trình duyệt:" VerticalAlignment="Center" FontSize="11.5" Margin="0,0,6,0"/>
+                                        <ComboBox x:Name="CboBrowser" Height="24" SelectedIndex="0" FontSize="11.5">
                                             <ComboBoxItem Content="Google Chrome (chrome)" Tag="chrome"/>
                                             <ComboBoxItem Content="Microsoft Edge (msedge)" Tag="msedge"/>
                                             <ComboBoxItem Content="Chromium tích hợp" Tag="chromium"/>
                                         </ComboBox>
                                     </DockPanel>
 
-                                    <CheckBox x:Name="ChkDryRun" Content="Chế độ chạy thử (chỉ lướt &amp; đếm bài, KHÔNG Like/Follow/Comment thật)"
-                                              IsChecked="False" FontSize="11.5" Foreground="#B45309"/>
+                                    <CheckBox x:Name="ChkDryRun" IsChecked="False" VerticalContentAlignment="Top">
+                                        <TextBlock Text="Chạy thử (chỉ lướt &amp; đếm bài, KHÔNG tương tác thật)" TextWrapping="Wrap" FontSize="11" Foreground="#B45309"/>
+                                    </CheckBox>
                                 </StackPanel>
                             </Border>
                         </StackPanel>
@@ -262,15 +259,15 @@
         </Grid>
 
         <!-- KHU VỰC NHẬT KÝ HOẠT ĐỘNG -->
-        <Border Grid.Row="1" Background="White" BorderBrush="#E5E7EB" BorderThickness="1" CornerRadius="8" Padding="8" Margin="0,10,0,0">
+        <Border Grid.Row="1" Background="White" BorderBrush="#E5E7EB" BorderThickness="1" CornerRadius="8" Padding="6" Margin="0,8,0,0">
             <DockPanel>
-                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,4">
-                    <TextBlock Text="NHẬT KÝ ĐI DẠO" FontWeight="Bold" FontSize="12" Foreground="#374151"/>
-                    <Button Content="Xóa log" Click="BtnClearLog_Click" HorizontalAlignment="Right" Padding="6,1" FontSize="11"/>
+                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,3">
+                    <TextBlock Text="NHẬT KÝ ĐI DẠO" FontWeight="Bold" FontSize="11" Foreground="#374151" VerticalAlignment="Center"/>
+                    <Button Content="Xóa log" Click="BtnClearLog_Click" HorizontalAlignment="Right" Padding="6,1" FontSize="10.5"/>
                 </DockPanel>
                 <TextBox x:Name="TxtLog" IsReadOnly="True" VerticalScrollBarVisibility="Auto"
-                         TextWrapping="Wrap" FontFamily="Consolas" FontSize="12"
-                         Background="#111827" Foreground="#E5E7EB" BorderThickness="0" Padding="6"/>
+                         TextWrapping="Wrap" FontFamily="Consolas" FontSize="11"
+                         Background="#111827" Foreground="#E5E7EB" BorderThickness="0" Padding="5"/>
             </DockPanel>
         </Border>
     </Grid>

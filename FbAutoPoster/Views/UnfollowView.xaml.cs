@@ -40,6 +40,14 @@ namespace FbAutoPoster.Views
             _cts?.Cancel();
         }
 
+        public void ReloadWorkspaceData()
+        {
+            SaveCurrentConfig();
+            LoadData();
+        }
+
+        public void AppendExternalLog(string message) => AppendLog(message);
+
         private void LoadData()
         {
             var workspace = _storage.LoadWorkspace();
@@ -104,29 +112,6 @@ namespace FbAutoPoster.Views
         {
             SaveCurrentConfig();
             AppendLog("Đã lưu cấu hình Unfollow.");
-        }
-
-        private async void BtnLoginFb_Click(object sender, RoutedEventArgs e)
-        {
-            SetBusyState(true);
-            _cts = new CancellationTokenSource();
-            try
-            {
-                await _fbService.OpenForManualLoginAsync(GetSelectedBrowserChannel(), AppendLog, _cts.Token);
-            }
-            catch (OperationCanceledException)
-            {
-                AppendLog("Đã hủy phiên đăng nhập.");
-            }
-            catch (Exception ex)
-            {
-                AppendLog($"LỖI: {ex.Message}");
-                MessageBox.Show(ex.Message, "Lỗi trình duyệt", MessageBoxButton.OK, MessageBoxImage.Error);
-            }
-            finally
-            {
-                SetBusyState(false);
-            }
         }
 
         private async void BtnStartUnfollow_Click(object sender, RoutedEventArgs e)
@@ -227,7 +212,6 @@ namespace FbAutoPoster.Views
         {
             IsBusy = isBusy;
             BtnStartUnfollow.IsEnabled = !isBusy;
-            BtnLoginFb.IsEnabled = !isBusy;
             BtnStopUnfollow.IsEnabled = isBusy;
             BusyStateChanged?.Invoke(isBusy);
         }

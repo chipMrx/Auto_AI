@@ -44,8 +44,36 @@ namespace FbAutoPoster.Views
             IcImages.ItemsSource = _images;
 
             LoadSavedData();
-            AppendLog("Ứng dụng sẵn sàng. Hãy bấm 'Đăng nhập FB' → 'Đồng bộ nhóm' để lấy danh sách nhóm & Fanpage thật của bạn.");
+            AppendLog("Ứng dụng sẵn sàng. Bạn có thể dùng nút 'Đăng nhập' / 'Đồng bộ nhóm' ngay trên thanh menu trên cùng.");
         }
+
+        public void ReloadWorkspaceData()
+        {
+            var workspace = _storage.LoadWorkspace();
+            string? selectedIdentityId = (CboIdentity.SelectedItem as PostingIdentity)?.Id;
+            var previouslySelected = new HashSet<string>(_allGroups.Where(g => g.IsSelected).Select(g => g.GroupId));
+
+            _identities.Clear();
+            foreach (var id in workspace.Identities)
+                _identities.Add(id);
+
+            var restoredId = _identities.FirstOrDefault(x => x.Id == selectedIdentityId) ?? _identities.FirstOrDefault();
+            if (restoredId != null)
+                CboIdentity.SelectedItem = restoredId;
+
+            _allGroups.Clear();
+            foreach (var g in workspace.Groups)
+            {
+                g.IsSelected = previouslySelected.Contains(g.GroupId);
+                _allGroups.Add(g);
+            }
+
+            TxtSearchGroup.Text = string.Empty;
+            LstGroups.ItemsSource = _allGroups;
+            UpdateSelectedGroupCount();
+        }
+
+        public void AppendExternalLog(string message) => AppendLog(message);
 
         public (int TemplateCount, int GroupCount, int IdentityCount) GetSummaryStats()
             => (_templates.Count, _allGroups.Count, _identities.Count);
@@ -88,15 +116,13 @@ namespace FbAutoPoster.Views
             int.TryParse(TxtMinDelay.Text, out int minDelay);
             int.TryParse(TxtMaxDelay.Text, out int maxDelay);
 
-            var data = new AccountWorkspaceData
-            {
-                Identities = _identities.ToList(),
-                Groups = _allGroups.ToList(),
-                PreferredBrowserChannel = GetSelectedBrowserChannel(),
-                MinDelaySeconds = minDelay > 0 ? minDelay : 35,
-                MaxDelaySeconds = maxDelay >= minDelay && maxDelay > 0 ? maxDelay : 75
-            };
-            _storage.SaveWorkspace(data);
+            var existing = _storage.LoadWorkspace();
+            existing.Identities = _identities.ToList();
+            existing.Groups = _allGroups.ToList();
+            existing.PreferredBrowserChannel = GetSelectedBrowserChannel();
+            existing.MinDelaySeconds = minDelay > 0 ? minDelay : 35;
+            existing.MaxDelaySeconds = maxDelay >= minDelay && maxDelay > 0 ? maxDelay : 75;
+            _storage.SaveWorkspace(existing);
         }
 
         // ==========================================
@@ -426,75 +452,6 @@ namespace FbAutoPoster.Views
             AppendLog($"Đã thêm Fanpage: {page.Name}");
         }
 
-        private async void BtnLoginFb_Click(object sender, RoutedEventArgs e)
-        {
-            SetBusyState(true);
-            _cts = new CancellationTokenSource();
-            try
-            {
-                await _fbService.OpenForManualLoginAsync(GetSelectedBrowserChannel(), AppendLog, _cts.Token);
-            }
-            catch (OperationCanceledException)
-            {
-                AppendLog("Đã hủy phiên mở trình duyệt đăng nhập.");
-            }
-            catch (Exception ex)
-            {
-                AppendLog($"LỖI: {ex.Message}");
-                MessageBox.Show(ex.Message, "Lỗi trình duyệt", MessageBoxButton.OK, MessageBoxImage.Error);
-            }
-            finally
-            {
-                SetBusyState(false);
-            }
-        }
-
-        private async void BtnSyncGroups_Click(object sender, RoutedEventArgs e)
-        {
-            SetBusyState(true);
-            _cts = new CancellationTokenSource();
-            try
-            {
-                var sync = await _fbService.SyncGroupsAndIdentitiesAsync(GetSelectedBrowserChannel(), AppendLog, _cts.Token);
-
-                if (sync.Identities.Count > 0)
-                {
-                    _identities.Clear();
-                    foreach (var id in sync.Identities) _identities.Add(id);
-                    CboIdentity.SelectedIndex = 0;
-                }
-
-                if (sync.Groups.Count > 0)
-                {
-                    var previouslySelected = new HashSet<string>(_allGroups.Where(g => g.IsSelected).Select(g => g.GroupId));
-                    _allGroups.Clear();
-                    foreach (var g in sync.Groups)
-                    {
-                        g.IsSelected = previouslySelected.Contains(g.GroupId);
-                        _allGroups.Add(g);
-                    }
-                    TxtSearchGroup.Text = string.Empty;
-                    LstGroups.ItemsSource = _allGroups;
-                    UpdateSelectedGroupCount();
-                }
-
-                SaveWorkspaceState();
-            }
-            catch (OperationCanceledException)
-            {
-                AppendLog("Đã hủy đồng bộ.");
-            }
-            catch (Exception ex)
-            {
-                AppendLog($"LỖI đồng bộ: {ex.Message}");
-                MessageBox.Show(ex.Message, "Lỗi đồng bộ", MessageBoxButton.OK, MessageBoxImage.Error);
-            }
-            finally
-            {
-                SetBusyState(false);
-            }
-        }
-
         private async void BtnStartPost_Click(object sender, RoutedEventArgs e)
         {
             var identity = CboIdentity.SelectedItem as PostingIdentity;
@@ -570,8 +527,6 @@ namespace FbAutoPoster.Views
         {
             IsBusy = isBusy;
             BtnStartPost.IsEnabled = !isBusy;
-            BtnLoginFb.IsEnabled = !isBusy;
-            BtnSyncGroups.IsEnabled = !isBusy;
             BtnStopPost.IsEnabled = isBusy;
             BusyStateChanged?.Invoke(isBusy);
         }

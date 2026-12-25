@@ -30,6 +30,19 @@
       ],
       "group": "none",
       "problemMatcher": "$msCompile"
+    },
+    {
+      "label": "Build Installer (Setup.exe)",
+      "type": "shell",
+      "command": "powershell",
+      "args": [
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        "installer/build_installer.ps1"
+      ],
+      "group": "none",
+      "problemMatcher": []
     }
   ]
 }

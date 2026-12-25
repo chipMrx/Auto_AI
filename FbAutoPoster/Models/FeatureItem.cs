@@ -11,6 +11,12 @@ namespace FbAutoPoster.Models
         YouTube
     }
 
+    public class PlatformAuthState
+    {
+        public bool IsLoggedIn { get; set; }
+        public string AccountName { get; set; } = string.Empty;
+    }
+
     public class FeaturePlatformGroup
     {
         public FeaturePlatform Platform { get; set; }
@@ -20,6 +26,19 @@ namespace FbAutoPoster.Models
         public string BadgeBackground { get; set; } = "#EFF6FF";
         public string BadgeForeground { get; set; } = "#1D4ED8";
         public string CountText { get; set; } = string.Empty;
+
+        // Trạng thái đăng nhập & điều khiển ngay trên thanh tiêu đề nhóm nền tảng
+        public bool IsLoggedIn { get; set; }
+        public string LoginStatusText { get; set; } = "○ Chưa đăng nhập";
+        public string LoginBadgeBackground { get; set; } = "#F3F4F6";
+        public string LoginBadgeForeground { get; set; } = "#6B7280";
+        public string LoginStatusToolTip { get; set; } = string.Empty;
+        public string LoginButtonText { get; set; } = "Đăng nhập";
+        public string SyncButtonText { get; set; } = "Đồng bộ nhóm";
+        public bool CanLogin { get; set; } = true;
+        public bool CanLogout { get; set; }
+        public bool CanSync { get; set; } = true;
+
         public List<FeatureItem> Features { get; set; } = new();
     }
 

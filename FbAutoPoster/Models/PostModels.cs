@@ -116,5 +116,7 @@ namespace FbAutoPoster.Models
         public string PreferredBrowserChannel { get; set; } = "chrome";
         public int MinDelaySeconds { get; set; } = 35;
         public int MaxDelaySeconds { get; set; } = 75;
+        public bool IsFacebookLoggedIn { get; set; }
+        public string FacebookAccountName { get; set; } = string.Empty;
     }
 }

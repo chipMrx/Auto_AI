@@ -42,6 +42,14 @@ namespace FbAutoPoster.Views
             _cts?.Cancel();
         }
 
+        public void ReloadWorkspaceData()
+        {
+            SaveCurrentConfig();
+            LoadData();
+        }
+
+        public void AppendExternalLog(string message) => AppendLog(message);
+
         private void LoadData()
         {
             var workspace = _storage.LoadWorkspace();
@@ -237,62 +245,6 @@ namespace FbAutoPoster.Views
             AppendLog("Đã lưu cấu hình đi dạo.");
         }
 
-        private async void BtnLoginFb_Click(object sender, RoutedEventArgs e)
-        {
-            SetBusyState(true);
-            _cts = new CancellationTokenSource();
-            try
-            {
-                await _fbService.OpenForManualLoginAsync(GetSelectedBrowserChannel(), AppendLog, _cts.Token);
-            }
-            catch (OperationCanceledException)
-            {
-                AppendLog("Đã hủy phiên đăng nhập.");
-            }
-            catch (Exception ex)
-            {
-                AppendLog($"LỖI: {ex.Message}");
-                MessageBox.Show(ex.Message, "Lỗi trình duyệt", MessageBoxButton.OK, MessageBoxImage.Error);
-            }
-            finally
-            {
-                SetBusyState(false);
-            }
-        }
-
-        private async void BtnSyncGroups_Click(object sender, RoutedEventArgs e)
-        {
-            SetBusyState(true);
-            _cts = new CancellationTokenSource();
-            try
-            {
-                var sync = await _fbService.SyncGroupsAndIdentitiesAsync(GetSelectedBrowserChannel(), AppendLog, _cts.Token);
-                var workspace = _storage.LoadWorkspace();
-
-                if (sync.Identities.Count > 0)
-                    workspace.Identities = sync.Identities;
-                if (sync.Groups.Count > 0)
-                    workspace.Groups = sync.Groups;
-
-                _storage.SaveWorkspace(workspace);
-                SaveCurrentConfig();
-                LoadData();
-            }
-            catch (OperationCanceledException)
-            {
-                AppendLog("Đã hủy đồng bộ.");
-            }
-            catch (Exception ex)
-            {
-                AppendLog($"LỖI đồng bộ: {ex.Message}");
-                MessageBox.Show(ex.Message, "Lỗi đồng bộ", MessageBoxButton.OK, MessageBoxImage.Error);
-            }
-            finally
-            {
-                SetBusyState(false);
-            }
-        }
-
         private async void BtnStartStroll_Click(object sender, RoutedEventArgs e)
         {
             var identity = CboIdentity.SelectedItem as PostingIdentity;
@@ -379,8 +331,6 @@ namespace FbAutoPoster.Views
         {
             IsBusy = isBusy;
             BtnStartStroll.IsEnabled = !isBusy;
-            BtnLoginFb.IsEnabled = !isBusy;
-            BtnSyncGroups.IsEnabled = !isBusy;
             BtnStopStroll.IsEnabled = isBusy;
             BusyStateChanged?.Invoke(isBusy);
         }

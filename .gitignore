@@ -1,6 +1,7 @@
 # Build outputs
 bin/
 obj/
+dist/
 .vs/
 
 # Sensitive local Facebook browser session & user data

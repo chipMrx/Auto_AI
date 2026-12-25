@@ -92,24 +92,74 @@ namespace FbAutoPoster.Services
         }
 
         private readonly string _profileDir;
+        private string? _cachedPersonalAccountName;
 
         public FacebookPlaywrightService()
         {
-            _profileDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "fb_profile");
+            _profileDir = AppPaths.ProfileDirectory;
             Directory.CreateDirectory(_profileDir);
         }
 
         public string ProfileDirectory => _profileDir;
 
         /// <summary>
-        /// Mở trình duyệt với Profile cục bộ để người dùng tự đăng nhập Facebook (hỗ trợ 2FA).
-        /// Phiên đăng nhập sẽ tự động được lưu trong thư mục fb_profile.
+        /// Kiểm tra nhanh trên đĩa xem đã có dữ liệu phiên trình duyệt cục bộ (fb_profile) hay chưa.
         /// </summary>
-        public async Task OpenForManualLoginAsync(string browserChannel, Action<string> log, CancellationToken ct)
+        public bool HasSavedFacebookProfile()
+        {
+            string cookies1 = Path.Combine(_profileDir, "Default", "Network", "Cookies");
+            string cookies2 = Path.Combine(_profileDir, "Default", "Cookies");
+            return (File.Exists(cookies1) && new FileInfo(cookies1).Length > 0)
+                   || (File.Exists(cookies2) && new FileInfo(cookies2).Length > 0);
+        }
+
+        /// <summary>
+        /// Xóa toàn bộ phiên đăng nhập Facebook cục bộ trong thư mục fb_profile (Đăng xuất).
+        /// </summary>
+        public void LogoutFacebook(Action<string>? log = null)
+        {
+            try
+            {
+                if (Directory.Exists(_profileDir))
+                {
+                    Directory.Delete(_profileDir, recursive: true);
+                }
+                Directory.CreateDirectory(_profileDir);
+                _cachedPersonalAccountName = null;
+                log?.Invoke("Đã đăng xuất Facebook và xóa phiên lưu cục bộ (fb_profile).");
+            }
+            catch (Exception ex)
+            {
+                throw new InvalidOperationException(
+                    $"Không thể xóa phiên đăng nhập vì thư mục fb_profile đang được trình duyệt sử dụng. Hãy đóng cửa sổ trình duyệt Facebook rồi thử lại. ({ex.Message})", ex);
+            }
+        }
+
+        /// <summary>
+        /// Mở trình duyệt với Profile cục bộ để người dùng tự đăng nhập Facebook (hỗ trợ 2FA).
+        /// Trả về true nếu phát hiện cookie đăng nhập (c_user) trước khi người dùng đóng cửa sổ.
+        /// </summary>
+        public async Task<bool> OpenForManualLoginAsync(string browserChannel, Action<string> log, CancellationToken ct)
         {
             using var playwright = await Playwright.CreateAsync();
             var context = await LaunchPersistentBrowserAsync(playwright, browserChannel, headless: false, log);
             bool userClosed = false;
+            bool detectedLoggedIn = false;
+
+            async Task RefreshCookieStateAsync()
+            {
+                try
+                {
+                    var cookies = await context.CookiesAsync(new[] { "https://www.facebook.com" });
+                    detectedLoggedIn = cookies.Any(c =>
+                        string.Equals(c.Name, "c_user", StringComparison.OrdinalIgnoreCase) &&
+                        !string.IsNullOrWhiteSpace(c.Value));
+                }
+                catch
+                {
+                    // Bỏ qua nếu cửa sổ đang đóng
+                }
+            }
 
             try
             {
@@ -122,8 +172,17 @@ namespace FbAutoPoster.Services
                 using var reg = ct.Register(() => tcs.TrySetCanceled(ct));
 
                 var page = context.Pages.Count > 0 ? context.Pages[0] : await context.NewPageAsync();
+                page.FrameNavigated += async (_, frame) =>
+                {
+                    if (frame == page.MainFrame)
+                    {
+                        await RefreshCookieStateAsync();
+                    }
+                };
+
                 log("Đang mở Facebook... Hãy đăng nhập tài khoản (và xác nhận 2FA nếu có), sau đó ĐÓNG cửa sổ trình duyệt khi xong.");
                 await page.GotoAsync("https://www.facebook.com/", new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 60000 });
+                await RefreshCookieStateAsync();
 
                 await tcs.Task;
                 log("Đã lưu phiên đăng nhập cục bộ trong thư mục fb_profile.");
@@ -137,9 +196,12 @@ namespace FbAutoPoster.Services
             {
                 if (!userClosed)
                 {
+                    await RefreshCookieStateAsync();
                     try { await context.DisposeAsync(); } catch { }
                 }
             }
+
+            return detectedLoggedIn || HasSavedFacebookProfile();
         }
 
         /// <summary>
@@ -163,7 +225,37 @@ namespace FbAutoPoster.Services
                 throw new InvalidOperationException("Bạn chưa đăng nhập Facebook. Vui lòng bấm nút 'Đăng nhập FB' trước.");
             }
 
-            string personalName = await TryReadCurrentProfileNameAsync(page) ?? "Tài khoản cá nhân";
+            // Đảm bảo đang ở tài khoản cá nhân trước khi đồng bộ để lấy đúng tên cá nhân và danh sách Fanpage/nhóm
+            var initialSession = await GetFacebookSessionIdentityAsync(page);
+            if (initialSession.IsActingAsPage)
+            {
+                log($"Phát hiện trình duyệt đang ở chế độ Fanpage '{initialSession.ActiveName}' — đang chuyển về tài khoản cá nhân để đồng bộ...");
+                await TrySwitchIdentityAsync(page, new PostingIdentity
+                {
+                    Id = "acc_personal",
+                    Name = "Tài khoản cá nhân",
+                    ProfileUrl = "https://www.facebook.com/me",
+                    Type = IdentityType.PersonalAccount
+                }, log, ct);
+                initialSession = await GetFacebookSessionIdentityAsync(page);
+            }
+
+            string? detectedPersonalName = !string.IsNullOrWhiteSpace(initialSession.ActiveName)
+                ? initialSession.ActiveName
+                : await TryReadCurrentProfileNameAsync(page);
+            if (IsGenericPersonalPlaceholder(detectedPersonalName) && !string.IsNullOrWhiteSpace(initialSession.PersonalUserId))
+            {
+                detectedPersonalName = await ResolvePersonalAccountNameAsync(page, initialSession.PersonalUserId, log, ct);
+            }
+
+            string personalName = !string.IsNullOrWhiteSpace(detectedPersonalName)
+                ? detectedPersonalName
+                : "Tài khoản cá nhân";
+            if (!IsGenericPersonalPlaceholder(personalName))
+            {
+                _cachedPersonalAccountName = personalName;
+            }
+
             result.Identities.Add(new PostingIdentity
             {
                 Id = "acc_personal",
@@ -171,7 +263,7 @@ namespace FbAutoPoster.Services
                 ProfileUrl = "https://www.facebook.com/me",
                 Type = IdentityType.PersonalAccount
             });
-            log($"Tài khoản hiện tại: {personalName}");
+            log($"Tài khoản cá nhân: {personalName}");
 
             // 2. Quét danh sách Fanpage đang quản lý
             log("Đang quét danh sách Fanpage đang quản lý...");
@@ -182,11 +274,22 @@ namespace FbAutoPoster.Services
 
                 var pageItems = await page.EvaluateAsync<string[][]>(@"() => {
                     const found = new Map();
+                    const ignoredTexts = new Set([
+                        'tin nhắn', 'messages', 'tạo bài viết', 'create post', 'quảng cáo', 'ads',
+                        'quảng cáo bài viết', 'boost post', 'tạo quảng cáo', 'create ad',
+                        'thông báo', 'notifications', 'quản lý', 'manage', 'chuyển ngay', 'switch now',
+                        'xem trang', 'view page', 'tạo trang', 'create new page', 'xem tất cả', 'see all',
+                        'meta business suite', 'bảng điều khiển chuyên nghiệp', 'professional dashboard'
+                    ]);
                     const links = document.querySelectorAll('a[href]');
                     for (const a of links) {
                         const href = a.href || '';
                         const text = (a.innerText || '').trim().split('\n')[0].trim();
                         if (!text || text.length < 2 || text.length > 100) continue;
+                        if (ignoredTexts.has(text.toLowerCase())) continue;
+                        if (href.includes('/latest/') || href.includes('/ad_center') || href.includes('/inbox') ||
+                            href.includes('/composer') || href.includes('/professional_dashboard')) continue;
+
                         if (href.includes('facebook.com/profile.php?id=') ||
                             (href.includes('facebook.com/') && !href.includes('/pages/') && !href.includes('/groups/') &&
                              !href.includes('/events/') && !href.includes('/notifications') && !href.includes('/messages') &&
@@ -1206,11 +1309,29 @@ namespace FbAutoPoster.Services
             [JsonPropertyName("currentName")]
             public string CurrentName { get; set; } = string.Empty;
 
-            [JsonPropertyName("isFanpageMode")]
-            public bool IsFanpageMode { get; set; }
-
             [JsonPropertyName("quickSwitches")]
             public ProfileSwitchCandidate[] QuickSwitches { get; set; } = Array.Empty<ProfileSwitchCandidate>();
+        }
+
+        private sealed class ScriptSessionInfo
+        {
+            [JsonPropertyName("userId")]
+            public string UserId { get; set; } = string.Empty;
+
+            [JsonPropertyName("accountId")]
+            public string AccountId { get; set; } = string.Empty;
+
+            [JsonPropertyName("name")]
+            public string Name { get; set; } = string.Empty;
+        }
+
+        private sealed class ActiveFacebookSessionInfo
+        {
+            public string PersonalUserId { get; set; } = string.Empty;
+            public string ActivePageId { get; set; } = string.Empty;
+            public string ActiveAccountId { get; set; } = string.Empty;
+            public string ActiveName { get; set; } = string.Empty;
+            public bool IsActingAsPage { get; set; }
         }
 
         private static bool IsGenericPersonalPlaceholder(string? name)
@@ -1222,167 +1343,525 @@ namespace FbAutoPoster.Services
                    n.Equals("Personal Account", StringComparison.OrdinalIgnoreCase);
         }
 
+        private static string NormalizeProfileName(string? name)
+        {
+            if (string.IsNullOrWhiteSpace(name)) return string.Empty;
+            return Regex.Replace(name.Trim(), @"\s+", " ");
+        }
+
+        private static bool ProfileNamesMatch(string? a, string? b)
+        {
+            string na = NormalizeProfileName(a);
+            string nb = NormalizeProfileName(b);
+            return !string.IsNullOrEmpty(na) && !string.IsNullOrEmpty(nb) &&
+                   string.Equals(na, nb, StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// Đọc trạng thái tư cách thực tế của phiên Facebook bằng cookie chuẩn (c_user vs i_user)
+        /// kết hợp CurrentUserInitialData (USER_ID vs ACCOUNT_ID).
+        /// Khi đang ở tài khoản cá nhân: cookie i_user không tồn tại và ACCOUNT_ID == USER_ID.
+        /// Khi đang ở chế độ Fanpage: cookie i_user != c_user hoặc ACCOUNT_ID != USER_ID.
+        /// </summary>
+        private static async Task<ActiveFacebookSessionInfo> GetFacebookSessionIdentityAsync(IPage page)
+        {
+            var info = new ActiveFacebookSessionInfo();
+
+            try
+            {
+                var cookies = await page.Context.CookiesAsync(new[] { "https://www.facebook.com" });
+                info.PersonalUserId = cookies.FirstOrDefault(c =>
+                    string.Equals(c.Name, "c_user", StringComparison.OrdinalIgnoreCase))?.Value?.Trim() ?? string.Empty;
+                info.ActivePageId = cookies.FirstOrDefault(c =>
+                    string.Equals(c.Name, "i_user", StringComparison.OrdinalIgnoreCase))?.Value?.Trim() ?? string.Empty;
+            }
+            catch
+            {
+                // Bỏ qua nếu không đọc được cookie
+            }
+
+            try
+            {
+                var scriptInfo = await page.EvaluateAsync<ScriptSessionInfo>(@"() => {
+                    try {
+                        const scripts = document.querySelectorAll('script');
+                        let userId = '', accountId = '', name = '';
+                        for (const s of scripts) {
+                            const t = s.textContent || '';
+                            if (!t.includes('CurrentUserInitialData') && !t.includes('""ACCOUNT_ID""')) continue;
+                            if (!userId) {
+                                const m = t.match(/""USER_ID""\s*:\s*""(\d+)""/);
+                                if (m) userId = m[1];
+                            }
+                            if (!accountId) {
+                                const m = t.match(/""ACCOUNT_ID""\s*:\s*""(\d+)""/);
+                                if (m) accountId = m[1];
+                            }
+                            if (!name) {
+                                const m = t.match(/""NAME""\s*:\s*""((?:\\.|[^""\\])*)""/);
+                                if (m && m[1]) {
+                                    try { name = JSON.parse('""' + m[1] + '""'); } catch { name = m[1]; }
+                                }
+                            }
+                            if (userId && accountId && name) break;
+                        }
+                        return { userId, accountId, name };
+                    } catch {
+                        return { userId: '', accountId: '', name: '' };
+                    }
+                }");
+
+                if (scriptInfo != null)
+                {
+                    if (string.IsNullOrWhiteSpace(info.PersonalUserId) && !string.IsNullOrWhiteSpace(scriptInfo.UserId))
+                        info.PersonalUserId = scriptInfo.UserId.Trim();
+
+                    if (!string.IsNullOrWhiteSpace(scriptInfo.AccountId))
+                        info.ActiveAccountId = scriptInfo.AccountId.Trim();
+
+                    if (!string.IsNullOrWhiteSpace(scriptInfo.Name))
+                        info.ActiveName = NormalizeProfileName(scriptInfo.Name);
+                }
+            }
+            catch
+            {
+                // Bỏ qua lỗi đọc script
+            }
+
+            bool cookieIndicatesPage = !string.IsNullOrWhiteSpace(info.ActivePageId) &&
+                                       !string.Equals(info.ActivePageId, info.PersonalUserId, StringComparison.OrdinalIgnoreCase);
+
+            bool scriptIndicatesPage = !string.IsNullOrWhiteSpace(info.PersonalUserId) &&
+                                       !string.IsNullOrWhiteSpace(info.ActiveAccountId) &&
+                                       !string.Equals(info.ActiveAccountId, info.PersonalUserId, StringComparison.OrdinalIgnoreCase);
+
+            info.IsActingAsPage = cookieIndicatesPage || scriptIndicatesPage;
+            if (string.IsNullOrWhiteSpace(info.ActiveAccountId))
+            {
+                info.ActiveAccountId = info.IsActingAsPage ? info.ActivePageId : info.PersonalUserId;
+            }
+
+            return info;
+        }
+
+        /// <summary>
+        /// Lấy tên thật của tài khoản cá nhân gốc thông qua UID (cookie c_user) khi workspace chỉ đang lưu tên mặc định "Tài khoản cá nhân".
+        /// </summary>
+        private async Task<string?> ResolvePersonalAccountNameAsync(IPage page, string personalUserId, Action<string> log, CancellationToken ct)
+        {
+            if (!IsGenericPersonalPlaceholder(_cachedPersonalAccountName))
+                return _cachedPersonalAccountName;
+
+            if (string.IsNullOrWhiteSpace(personalUserId))
+                return null;
+
+            try
+            {
+                string profileUrl = $"https://www.facebook.com/profile.php?id={personalUserId}";
+                await page.GotoAsync(profileUrl, new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 45000 });
+                await Task.Delay(2000, ct);
+
+                string? resolvedName = await page.EvaluateAsync<string?>(@"() => {
+                    const h1s = Array.from(document.querySelectorAll('h1'));
+                    for (const h of h1s) {
+                        const rect = h.getBoundingClientRect();
+                        if (rect.width <= 0 || rect.height <= 0) continue;
+                        const txt = (h.innerText || '').trim().split('\n')[0].trim();
+                        if (!txt || txt.length < 2) continue;
+                        if (/^(Facebook|Thông báo|Notifications|Menu|Trang chủ|Home)$/i.test(txt)) continue;
+                        return txt;
+                    }
+                    const title = (document.title || '')
+                        .replace(/^\(\d+\)\s*/, '')
+                        .replace(/\s*[|\-–]\s*Facebook.*$/i, '')
+                        .trim();
+                    if (title && !/^Facebook$/i.test(title)) return title;
+                    return null;
+                }");
+
+                resolvedName = NormalizeProfileName(resolvedName);
+                if (!IsGenericPersonalPlaceholder(resolvedName))
+                {
+                    _cachedPersonalAccountName = resolvedName;
+                    log($"Đã xác định tên thật của tài khoản cá nhân gốc (ID {personalUserId}): '{resolvedName}'.");
+                    return resolvedName;
+                }
+            }
+            catch (Exception ex)
+            {
+                log($"Cảnh báo: Không tra cứu được tên tài khoản cá nhân từ ID {personalUserId}: {ex.Message}");
+            }
+
+            return null;
+        }
+
+        private static async Task<ILocator?> OpenAccountMenuDialogAsync(IPage page, CancellationToken ct)
+        {
+            var profileMenuBtn = page.Locator("[aria-label='Trang cá nhân của bạn'], [aria-label='Your profile'], [aria-label='Tài khoản'], [aria-label='Account']").First;
+            if (await profileMenuBtn.CountAsync() == 0)
+                return null;
+
+            await profileMenuBtn.ClickAsync();
+            await Task.Delay(1800, ct);
+
+            var accountDialog = page.Locator("[role='dialog'][aria-label='Trang cá nhân của bạn'], [role='dialog'][aria-label='Your profile'], [role='dialog'][aria-label='Tài khoản'], [role='dialog'][aria-label='Account']").First;
+            try
+            {
+                await accountDialog.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible, Timeout = 5000 });
+                return accountDialog;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static async Task<AccountMenuInfo> ReadAccountMenuInfoAsync(ILocator accountDialog)
+        {
+            return await accountDialog.EvaluateAsync<AccountMenuInfo>(@"dlg => {
+                const meLink = dlg.querySelector('a[href=""/me/""], a[href*=""facebook.com/me""]');
+                const currentName = meLink ? (meLink.innerText || '').trim().split('\n')[0].trim() : '';
+
+                const btns = Array.from(dlg.querySelectorAll('[role=""button""], button'));
+                const quickSwitches = [];
+                btns.forEach((b, idx) => {
+                    const rect = b.getBoundingClientRect();
+                    if (rect.width <= 0 || rect.height <= 0) return;
+                    const aria = (b.getAttribute('aria-label') || '').trim();
+                    const text = (b.innerText || '').trim().replace(/\s+/g, ' ');
+                    const m = aria.match(/^(?:Chuyển sang|Switch to)\s+(.+)$/i);
+                    if (m) {
+                        quickSwitches.push({
+                            index: idx,
+                            text,
+                            ariaLabel: aria,
+                            profileName: m[1].trim(),
+                            isSelected: false
+                        });
+                    }
+                });
+
+                return { currentName, quickSwitches };
+            }") ?? new AccountMenuInfo();
+        }
+
+        private static async Task<(bool Opened, ProfileSwitchCandidate[] Profiles)> OpenAndReadAllProfilesAsync(ILocator accountDialog, CancellationToken ct)
+        {
+            var seeAllBtn = accountDialog.Locator("[role='button'], button")
+                .Filter(new LocatorFilterOptions { HasTextRegex = new Regex("Xem tất cả trang cá nhân|See all profiles", RegexOptions.IgnoreCase) })
+                .First;
+
+            if (await seeAllBtn.CountAsync() == 0 || !await seeAllBtn.IsVisibleAsync())
+                return (false, Array.Empty<ProfileSwitchCandidate>());
+
+            await seeAllBtn.ClickAsync();
+            await Task.Delay(1800, ct);
+
+            var profiles = await accountDialog.EvaluateAsync<ProfileSwitchCandidate[]>(@"dlg => {
+                const btns = Array.from(dlg.querySelectorAll('[role=""button""], button'));
+                const list = [];
+                btns.forEach((b, idx) => {
+                    const rect = b.getBoundingClientRect();
+                    if (rect.width <= 0 || rect.height <= 0) return;
+                    const aria = (b.getAttribute('aria-label') || '').trim();
+                    const text = (b.innerText || '').trim().replace(/\s+/g, ' ');
+                    if (!text) return;
+                    if (/^(Quay lại|Back|Xem tất cả|See all|Tạo trang cá nhân|Create new profile)/i.test(text) ||
+                        /^(Quay lại|Back|Chuyển sang|Switch to|Xem tất cả|See all|Liên kết)/i.test(aria)) return;
+                    const isSelected = /đang chọn|selected/i.test(aria);
+                    const cleanName = (aria ? aria.split(',')[0].trim() : '') || text;
+                    list.push({ index: idx, text, ariaLabel: aria, profileName: cleanName, isSelected });
+                });
+                return list;
+            }") ?? Array.Empty<ProfileSwitchCandidate>();
+
+            return (true, profiles);
+        }
+
+        private static async Task<ActiveFacebookSessionInfo> WaitForIdentitySwitchCompletedAsync(
+            IPage page,
+            ActiveFacebookSessionInfo previous,
+            bool expectPersonal,
+            CancellationToken ct)
+        {
+            var deadline = DateTime.UtcNow.AddSeconds(10);
+            ActiveFacebookSessionInfo latest = previous;
+
+            // Chờ tối thiểu 2 giây để Facebook bắt đầu điều hướng/cập nhật cookie
+            await Task.Delay(2000, ct);
+
+            while (DateTime.UtcNow < deadline)
+            {
+                ct.ThrowIfCancellationRequested();
+                latest = await GetFacebookSessionIdentityAsync(page);
+
+                bool switched = expectPersonal
+                    ? !latest.IsActingAsPage
+                    : !string.Equals(latest.ActiveAccountId, previous.ActiveAccountId, StringComparison.OrdinalIgnoreCase)
+                      || !string.Equals(latest.ActivePageId, previous.ActivePageId, StringComparison.OrdinalIgnoreCase);
+
+                if (switched)
+                {
+                    await Task.Delay(1500, ct);
+                    return await GetFacebookSessionIdentityAsync(page);
+                }
+
+                await Task.Delay(500, ct);
+            }
+
+            return await GetFacebookSessionIdentityAsync(page);
+        }
+
+        private static HashSet<string> LoadKnownFanpageNamesFromWorkspace()
+        {
+            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                var ws = new StorageService().LoadWorkspace();
+                foreach (var id in ws.Identities.Where(x => x.Type == IdentityType.FanPage))
+                {
+                    string n = NormalizeProfileName(id.Name);
+                    if (!string.IsNullOrEmpty(n)) names.Add(n);
+                }
+            }
+            catch
+            {
+                // Bỏ qua nếu không đọc được workspace
+            }
+            return names;
+        }
+
+        private static void TryPersistDetectedPersonalName(string? realName)
+        {
+            string clean = NormalizeProfileName(realName);
+            if (IsGenericPersonalPlaceholder(clean)) return;
+
+            try
+            {
+                var storage = new StorageService();
+                var ws = storage.LoadWorkspace();
+                var personal = ws.Identities.FirstOrDefault(x => x.Type == IdentityType.PersonalAccount);
+                bool changed = false;
+
+                if (personal != null && IsGenericPersonalPlaceholder(personal.Name))
+                {
+                    personal.Name = clean;
+                    changed = true;
+                }
+
+                if (IsGenericPersonalPlaceholder(ws.FacebookAccountName))
+                {
+                    ws.FacebookAccountName = clean;
+                    changed = true;
+                }
+
+                if (changed)
+                {
+                    storage.SaveWorkspace(ws);
+                }
+            }
+            catch
+            {
+                // Không làm gián đoạn tác vụ chính nếu không ghi được file
+            }
+        }
+
         private async Task TrySwitchIdentityAsync(IPage page, PostingIdentity target, Action<string> log, CancellationToken ct)
         {
             log($"Đang kiểm tra và chuyển sang tư cách: {target.DisplayName}...");
             try
             {
-                var profileMenuBtn = page.Locator("[aria-label='Trang cá nhân của bạn'], [aria-label='Your profile'], [aria-label='Tài khoản'], [aria-label='Account']").First;
-                if (await profileMenuBtn.CountAsync() == 0)
+                var session = await GetFacebookSessionIdentityAsync(page);
+                string currentName = session.ActiveName;
+                log($"Tư cách thực tế trên trình duyệt: '{(string.IsNullOrEmpty(currentName) ? "(chưa rõ tên)" : currentName)}' ({(session.IsActingAsPage ? $"Chế độ Fanpage, i_user={session.ActivePageId}" : $"Chế độ Cá nhân, c_user={session.PersonalUserId}")}).");
+
+                // =========================================================
+                // 1. NGƯỜI DÙNG CHỌN TÀI KHOẢN CÁ NHÂN
+                // =========================================================
+                if (target.Type == IdentityType.PersonalAccount)
                 {
-                    log("Không tìm thấy nút menu tài khoản góc phải — giữ nguyên tư cách hiện tại.");
+                    // Nếu cookie & session xác nhận ĐANG Ở TÀI KHOẢN CÁ NHÂN -> KHÔNG mở menu, KHÔNG bấm chuyển gì cả!
+                    if (!session.IsActingAsPage)
+                    {
+                        if (!IsGenericPersonalPlaceholder(currentName))
+                        {
+                            _cachedPersonalAccountName = currentName;
+                            TryPersistDetectedPersonalName(currentName);
+                        }
+                        log($"✓ Đang ở đúng tài khoản cá nhân{(string.IsNullOrEmpty(currentName) ? "" : $": '{currentName}'")} — giữ nguyên.");
+                        return;
+                    }
+
+                    // Đang ở chế độ Fanpage -> cần chuyển chính xác về tài khoản cá nhân gốc (TUYỆT ĐỐI không bấm nhầm Fanpage khác)
+                    string? personalRealName = !IsGenericPersonalPlaceholder(target.Name)
+                        ? NormalizeProfileName(target.Name)
+                        : await ResolvePersonalAccountNameAsync(page, session.PersonalUserId, log, ct);
+
+                    var knownFanpages = LoadKnownFanpageNamesFromWorkspace();
+                    if (!string.IsNullOrEmpty(currentName))
+                        knownFanpages.Add(currentName);
+
+                    var triedWrongNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+                    for (int attempt = 1; attempt <= 3; attempt++)
+                    {
+                        ct.ThrowIfCancellationRequested();
+
+                        var accountDialog = await OpenAccountMenuDialogAsync(page, ct);
+                        if (accountDialog == null)
+                        {
+                            log("Không mở được menu tài khoản góc phải để chuyển về tài khoản cá nhân.");
+                            break;
+                        }
+
+                        var menuInfo = await ReadAccountMenuInfoAsync(accountDialog);
+                        if (!string.IsNullOrEmpty(menuInfo.CurrentName))
+                            knownFanpages.Add(NormalizeProfileName(menuInfo.CurrentName));
+
+                        var quickSwitches = menuInfo.QuickSwitches ?? Array.Empty<ProfileSwitchCandidate>();
+                        ProfileSwitchCandidate? chosen = null;
+                        bool openedAllProfiles = false;
+
+                        // Ưu tiên 1: Khớp ĐÚNG tên thật của tài khoản cá nhân trong danh sách chuyển nhanh (Menu cấp 1)
+                        if (!string.IsNullOrWhiteSpace(personalRealName))
+                        {
+                            chosen = quickSwitches.FirstOrDefault(q =>
+                                !triedWrongNames.Contains(NormalizeProfileName(q.ProfileName)) &&
+                                (ProfileNamesMatch(q.ProfileName, personalRealName) || ProfileNamesMatch(q.Text, personalRealName)));
+                        }
+
+                        // Ưu tiên 2: Mở "Xem tất cả trang cá nhân" (Menu cấp 2) để tìm đúng tên tài khoản cá nhân hoặc hồ sơ không phải Fanpage
+                        if (chosen == null)
+                        {
+                            var allResult = await OpenAndReadAllProfilesAsync(accountDialog, ct);
+                            openedAllProfiles = allResult.Opened;
+                            var allProfiles = allResult.Profiles;
+
+                            if (!string.IsNullOrWhiteSpace(personalRealName))
+                            {
+                                chosen = allProfiles.FirstOrDefault(p =>
+                                    !p.IsSelected &&
+                                    !triedWrongNames.Contains(NormalizeProfileName(p.ProfileName)) &&
+                                    (ProfileNamesMatch(p.ProfileName, personalRealName) ||
+                                     NormalizeProfileName(p.Text).StartsWith(personalRealName, StringComparison.OrdinalIgnoreCase)));
+                            }
+
+                            // Dự phòng nếu chưa tra được tên thật: loại trừ toàn bộ Fanpage đã biết & các hồ sơ đã thử nhầm
+                            if (chosen == null)
+                            {
+                                chosen = allProfiles.FirstOrDefault(p =>
+                                    !p.IsSelected &&
+                                    !knownFanpages.Contains(NormalizeProfileName(p.ProfileName)) &&
+                                    !triedWrongNames.Contains(NormalizeProfileName(p.ProfileName)));
+                            }
+                        }
+
+                        // Dự phòng cuối ở menu cấp 1 (CHỈ khi chưa mở Menu cấp 2): chọn quickSwitch không nằm trong danh sách Fanpage đã biết
+                        if (chosen == null && !openedAllProfiles)
+                        {
+                            chosen = quickSwitches.FirstOrDefault(q =>
+                                !knownFanpages.Contains(NormalizeProfileName(q.ProfileName)) &&
+                                !triedWrongNames.Contains(NormalizeProfileName(q.ProfileName)));
+                        }
+
+                        if (chosen == null)
+                        {
+                            await page.Keyboard.PressAsync("Escape");
+                            await Task.Delay(400, ct);
+                            break;
+                        }
+
+                        string chosenName = NormalizeProfileName(chosen.ProfileName);
+                        log($"Đang chuyển từ Fanpage '{session.ActiveName}' về tài khoản cá nhân '{chosenName}' (lần {attempt})...");
+                        await accountDialog.Locator("[role='button'], button").Nth(chosen.Index).ClickAsync();
+
+                        var afterSession = await WaitForIdentitySwitchCompletedAsync(page, session, expectPersonal: true, ct);
+                        if (!afterSession.IsActingAsPage)
+                        {
+                            string confirmedName = !string.IsNullOrEmpty(afterSession.ActiveName) ? afterSession.ActiveName : chosenName;
+                            _cachedPersonalAccountName = confirmedName;
+                            TryPersistDetectedPersonalName(confirmedName);
+                            log($"✓ Đã xác nhận chuyển về tài khoản cá nhân thành công: '{confirmedName}'.");
+                            return;
+                        }
+
+                        // Vẫn ở Fanpage -> ghi nhớ để không bấm nhầm Fanpage này nữa và thử lại
+                        triedWrongNames.Add(chosenName);
+                        if (!string.IsNullOrEmpty(afterSession.ActiveName))
+                        {
+                            triedWrongNames.Add(afterSession.ActiveName);
+                            knownFanpages.Add(afterSession.ActiveName);
+                        }
+                        session = afterSession;
+                        log($"Cảnh báo: Sau khi chọn '{chosenName}', trình duyệt vẫn ở chế độ Fanpage '{afterSession.ActiveName}' (i_user={afterSession.ActivePageId}) — đang tìm lại đúng tài khoản cá nhân...");
+                    }
+
+                    throw new InvalidOperationException(
+                        $"Không thể tự chuyển từ Fanpage '{session.ActiveName}' về tài khoản cá nhân. Vui lòng tự chuyển về tài khoản cá nhân trên Facebook rồi chạy lại.");
+                }
+
+                // =========================================================
+                // 2. NGƯỜI DÙNG CHỌN FANPAGE
+                // =========================================================
+                if (session.IsActingAsPage && ProfileNamesMatch(currentName, target.Name))
+                {
+                    log($"✓ Đang ở đúng tư cách Fanpage: '{currentName}' — giữ nguyên.");
                     return;
                 }
 
-                await profileMenuBtn.ClickAsync();
-                await Task.Delay(2500, ct);
-
-                var accountDialog = page.Locator("[role='dialog'][aria-label='Trang cá nhân của bạn'], [role='dialog'][aria-label='Your profile'], [role='dialog'][aria-label='Tài khoản'], [role='dialog'][aria-label='Account']").First;
-                try
-                {
-                    await accountDialog.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible, Timeout = 5000 });
-                }
-                catch
+                var fanpageDialog = await OpenAccountMenuDialogAsync(page, ct);
+                if (fanpageDialog == null)
                 {
                     log("Không mở được menu tài khoản góc phải — giữ nguyên tư cách hiện tại.");
                     return;
                 }
 
-                // Đọc thông tin tư cách đang hoạt động (tên thật, có đang ở chế độ Fanpage không, và các nút Chuyển sang nhanh)
-                var menuInfo = await accountDialog.EvaluateAsync<AccountMenuInfo>(@"dlg => {
-                    const meLink = dlg.querySelector('a[href=""/me/""], a[href*=""facebook.com/me""]');
-                    const currentName = meLink ? (meLink.innerText || '').trim().split('\n')[0].trim() : '';
-
-                    const hasBizSuite = Boolean(dlg.querySelector('a[href*=""business.facebook.com""]')) ||
-                                        /Meta Business Suite|Bảng điều khiển chuyên nghiệp|Professional dashboard/i.test(dlg.innerText || '');
-
-                    const btns = Array.from(dlg.querySelectorAll('[role=""button""], button'));
-                    const quickSwitches = [];
-                    btns.forEach((b, idx) => {
-                        const rect = b.getBoundingClientRect();
-                        if (rect.width <= 0 || rect.height <= 0) return;
-                        const aria = (b.getAttribute('aria-label') || '').trim();
-                        const text = (b.innerText || '').trim().replace(/\s+/g, ' ');
-                        const m = aria.match(/^(?:Chuyển sang|Switch to)\s+(.+)$/i);
-                        if (m) {
-                            quickSwitches.push({
-                                index: idx,
-                                text,
-                                ariaLabel: aria,
-                                profileName: m[1].trim(),
-                                isSelected: false
-                            });
-                        }
-                    });
-
-                    return { currentName, isFanpageMode: hasBizSuite, quickSwitches };
-                }");
-
-                string currentName = menuInfo?.CurrentName ?? string.Empty;
-                bool isFanpageMode = menuInfo?.IsFanpageMode == true;
-                var quickSwitches = menuInfo?.QuickSwitches ?? Array.Empty<ProfileSwitchCandidate>();
-
-                log($"Tư cách đang hoạt động trên trình duyệt: '{(string.IsNullOrEmpty(currentName) ? "(không rõ)" : currentName)}' ({(isFanpageMode ? "Chế độ Fanpage" : "Chế độ Cá nhân")}).");
-
-                // 1. Trường hợp người dùng chọn TÀI KHOẢN CÁ NHÂN
-                if (target.Type == IdentityType.PersonalAccount)
+                var fpMenuInfo = await ReadAccountMenuInfoAsync(fanpageDialog);
+                if (session.IsActingAsPage && ProfileNamesMatch(fpMenuInfo.CurrentName, target.Name))
                 {
-                    bool isPlaceholder = IsGenericPersonalPlaceholder(target.Name);
-
-                    if (!isFanpageMode && (isPlaceholder || currentName.Equals(target.Name, StringComparison.OrdinalIgnoreCase)))
-                    {
-                        await page.Keyboard.PressAsync("Escape");
-                        await Task.Delay(500, ct);
-                        log($"Đang ở đúng tài khoản cá nhân: '{currentName}'.");
-                        return;
-                    }
-
-                    // Nếu đang ở chế độ Fanpage và target là "Tài khoản cá nhân" -> nút "Chuyển sang ..." đầu tiên chính là tài khoản cá nhân gốc
-                    if (isFanpageMode && isPlaceholder && quickSwitches.Length > 0)
-                    {
-                        var personalSwitch = quickSwitches[0];
-                        await accountDialog.Locator("[role='button'], button").Nth(personalSwitch.Index).ClickAsync();
-                        log($"Phát hiện đang ở chế độ Fanpage '{currentName}' — đang chuyển về tài khoản cá nhân '{personalSwitch.ProfileName}', chờ tải lại trang...");
-                        await Task.Delay(5500, ct);
-                        return;
-                    }
-                }
-                else
-                {
-                    // 2. Trường hợp người dùng chọn FANPAGE và đang ở đúng Fanpage đó rồi
-                    if (!string.IsNullOrEmpty(currentName) &&
-                        currentName.Equals(target.Name, StringComparison.OrdinalIgnoreCase))
-                    {
-                        await page.Keyboard.PressAsync("Escape");
-                        await Task.Delay(500, ct);
-                        log($"Đang ở đúng tư cách Fanpage: '{currentName}'.");
-                        return;
-                    }
-                }
-
-                // 3. Thử tìm khớp trực tiếp trong danh sách chuyển nhanh ở Menu cấp 1
-                var directMatch = quickSwitches.FirstOrDefault(q =>
-                    q.ProfileName.Equals(target.Name, StringComparison.OrdinalIgnoreCase) ||
-                    q.Text.Equals(target.Name, StringComparison.OrdinalIgnoreCase));
-
-                if (directMatch != null)
-                {
-                    await accountDialog.Locator("[role='button'], button").Nth(directMatch.Index).ClickAsync();
-                    log($"Đã chọn chuyển sang '{directMatch.ProfileName}', đang chờ tải lại trang...");
-                    await Task.Delay(5500, ct);
+                    await page.Keyboard.PressAsync("Escape");
+                    await Task.Delay(400, ct);
+                    log($"✓ Đang ở đúng tư cách Fanpage: '{fpMenuInfo.CurrentName}'.");
                     return;
                 }
 
-                // 4. Mở danh sách "Xem tất cả trang cá nhân" / "See all profiles" (Menu cấp 2) để tìm trong toàn bộ danh sách
-                var seeAllBtn = accountDialog.Locator("[role='button'], button")
-                    .Filter(new LocatorFilterOptions { HasTextRegex = new Regex("Xem tất cả trang cá nhân|See all profiles", RegexOptions.IgnoreCase) })
-                    .First;
-                if (await seeAllBtn.CountAsync() > 0 && await seeAllBtn.IsVisibleAsync())
+                // Tìm trực tiếp trong danh sách chuyển nhanh ở Menu cấp 1
+                var directMatch = (fpMenuInfo.QuickSwitches ?? Array.Empty<ProfileSwitchCandidate>())
+                    .FirstOrDefault(q => ProfileNamesMatch(q.ProfileName, target.Name) || ProfileNamesMatch(q.Text, target.Name));
+
+                if (directMatch != null)
                 {
-                    await seeAllBtn.ClickAsync();
-                    await Task.Delay(2000, ct);
+                    await fanpageDialog.Locator("[role='button'], button").Nth(directMatch.Index).ClickAsync();
+                    log($"Đã chọn chuyển sang Fanpage '{directMatch.ProfileName}', đang chờ tải lại trang...");
+                    var afterFp = await WaitForIdentitySwitchCompletedAsync(page, session, expectPersonal: false, ct);
+                    log($"✓ Đang hoạt động với tư cách: '{(string.IsNullOrEmpty(afterFp.ActiveName) ? directMatch.ProfileName : afterFp.ActiveName)}'.");
+                    return;
+                }
 
-                    var allProfiles = await accountDialog.EvaluateAsync<ProfileSwitchCandidate[]>(@"dlg => {
-                        const btns = Array.from(dlg.querySelectorAll('[role=""button""], button'));
-                        const list = [];
-                        btns.forEach((b, idx) => {
-                            const rect = b.getBoundingClientRect();
-                            if (rect.width <= 0 || rect.height <= 0) return;
-                            const aria = (b.getAttribute('aria-label') || '').trim();
-                            const text = (b.innerText || '').trim().replace(/\s+/g, ' ');
-                            if (!text) return;
-                            if (/^(Quay lại|Back|Xem tất cả|See all)/i.test(text) || /^(Quay lại|Back|Chuyển sang|Switch to|Xem tất cả|See all|Liên kết)/i.test(aria)) return;
-                            const isSelected = /đang chọn|selected/i.test(aria);
-                            const cleanName = aria.split(',')[0].trim() || text;
-                            list.push({ index: idx, text, ariaLabel: aria, profileName: cleanName, isSelected });
-                        });
-                        return list;
-                    }") ?? Array.Empty<ProfileSwitchCandidate>();
+                // Mở danh sách "Xem tất cả trang cá nhân" (Menu cấp 2) để tìm Fanpage
+                var (_, allFpProfiles) = await OpenAndReadAllProfilesAsync(fanpageDialog, ct);
+                var chosenFp = allFpProfiles.FirstOrDefault(p =>
+                    !p.IsSelected &&
+                    (ProfileNamesMatch(p.ProfileName, target.Name) ||
+                     NormalizeProfileName(p.Text).StartsWith(NormalizeProfileName(target.Name), StringComparison.OrdinalIgnoreCase)));
 
-                    ProfileSwitchCandidate? chosen = allProfiles.FirstOrDefault(p =>
-                        !p.IsSelected &&
-                        (p.ProfileName.Equals(target.Name, StringComparison.OrdinalIgnoreCase) ||
-                         p.Text.StartsWith(target.Name, StringComparison.OrdinalIgnoreCase)));
-
-                    // Nếu target là placeholder "Tài khoản cá nhân" và đang ở Fanpage -> chọn hồ sơ không phải đang chọn đầu tiên
-                    if (chosen == null && target.Type == IdentityType.PersonalAccount && IsGenericPersonalPlaceholder(target.Name) && isFanpageMode)
-                    {
-                        chosen = allProfiles.FirstOrDefault(p => !p.IsSelected);
-                    }
-
-                    if (chosen != null)
-                    {
-                        await accountDialog.Locator("[role='button'], button").Nth(chosen.Index).ClickAsync();
-                        log($"Đã chọn chuyển sang '{chosen.ProfileName}', đang chờ tải lại trang...");
-                        await Task.Delay(5500, ct);
-                        return;
-                    }
+                if (chosenFp != null)
+                {
+                    await fanpageDialog.Locator("[role='button'], button").Nth(chosenFp.Index).ClickAsync();
+                    log($"Đã chọn chuyển sang Fanpage '{chosenFp.ProfileName}', đang chờ tải lại trang...");
+                    var afterFp = await WaitForIdentitySwitchCompletedAsync(page, session, expectPersonal: false, ct);
+                    log($"✓ Đang hoạt động với tư cách: '{(string.IsNullOrEmpty(afterFp.ActiveName) ? chosenFp.ProfileName : afterFp.ActiveName)}'.");
+                    return;
                 }
 
                 // Không tìm thấy -> đóng menu sạch sẽ
                 await page.Keyboard.PressAsync("Escape");
                 await Task.Delay(500, ct);
-                log($"Cảnh báo: Không tìm thấy '{target.Name}' trong menu chuyển trang cá nhân (đang ở '{currentName}').");
+                log($"Cảnh báo: Không tìm thấy Fanpage '{target.Name}' trong menu chuyển trang cá nhân (đang ở '{currentName}').");
+            }
+            catch (InvalidOperationException)
+            {
+                throw;
             }
             catch (Exception ex)
             {
@@ -2711,7 +3190,24 @@ namespace FbAutoPoster.Services
             }
             catch (Exception ex) when (!string.IsNullOrEmpty(options.Channel))
             {
-                log($"Không mở được trình duyệt '{options.Channel}' ({ex.Message}). Tự chuyển sang nhân Chromium tích hợp...");
+                string failedChannel = options.Channel;
+
+                // Nếu chọn Chrome nhưng máy chưa cài Chrome -> thử tự động chuyển sang Microsoft Edge (có sẵn trên Windows 10/11)
+                if (!failedChannel.Equals("msedge", StringComparison.OrdinalIgnoreCase))
+                {
+                    log($"Không mở được trình duyệt '{failedChannel}' ({ex.Message}). Đang thử chuyển sang Microsoft Edge...");
+                    options.Channel = "msedge";
+                    try
+                    {
+                        return await playwright.Chromium.LaunchPersistentContextAsync(_profileDir, options);
+                    }
+                    catch
+                    {
+                        // Tiếp tục fallback sang Chromium tích hợp
+                    }
+                }
+
+                log($"Không mở được trình duyệt '{failedChannel}'. Tự chuyển sang nhân Chromium tích hợp...");
                 options.Channel = null;
                 return await playwright.Chromium.LaunchPersistentContextAsync(_profileDir, options);
             }

@@ -22,7 +22,7 @@ namespace FbAutoPoster.Services
 
         public StorageService()
         {
-            _dataDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "data");
+            _dataDir = AppPaths.DataDirectory;
             Directory.CreateDirectory(_dataDir);
 
             _templatesPath = Path.Combine(_dataDir, "templates.json");

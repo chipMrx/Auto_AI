@@ -12,9 +12,20 @@ namespace FbAutoPoster.Views
     public partial class FeatureHubView : UserControl
     {
         private readonly ObservableCollection<FeatureItem> _allFeatures = new();
+        private readonly Dictionary<FeaturePlatform, PlatformAuthState> _authStates = new()
+        {
+            [FeaturePlatform.Facebook] = new PlatformAuthState(),
+            [FeaturePlatform.TikTok] = new PlatformAuthState(),
+            [FeaturePlatform.YouTube] = new PlatformAuthState()
+        };
+
         private string _selectedPlatformTag = "all";
+        private bool _isAnyTaskBusy;
 
         public event Action<FeatureItem>? FeatureSelected;
+        public event Action<FeaturePlatform>? LoginRequested;
+        public event Action<FeaturePlatform>? LogoutRequested;
+        public event Action<FeaturePlatform>? SyncRequested;
 
         public FeatureHubView()
         {
@@ -30,6 +41,19 @@ namespace FbAutoPoster.Views
             UpdatePlatformTabLabels();
             ApplyFilter();
             UpdateHeaderStats();
+        }
+
+        public void UpdatePlatformAuthStates(
+            PlatformAuthState facebook,
+            PlatformAuthState tiktok,
+            PlatformAuthState youtube,
+            bool isAnyTaskBusy)
+        {
+            _authStates[FeaturePlatform.Facebook] = facebook;
+            _authStates[FeaturePlatform.TikTok] = tiktok;
+            _authStates[FeaturePlatform.YouTube] = youtube;
+            _isAnyTaskBusy = isAnyTaskBusy;
+            ApplyFilter();
         }
 
         public void RefreshView()
@@ -106,12 +130,19 @@ namespace FbAutoPoster.Views
             TxtEmptyState.Visibility = sections.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         }
 
-        private static FeaturePlatformGroup CreatePlatformSection(FeaturePlatform platform, List<FeatureItem> items)
+        private FeaturePlatformGroup CreatePlatformSection(FeaturePlatform platform, List<FeatureItem> items)
         {
             int availCount = items.Count(x => x.IsAvailable);
             string countText = availCount > 0 ? $"{availCount} tính năng sẵn sàng" : "Sắp ra mắt";
 
-            return platform switch
+            var auth = _authStates.TryGetValue(platform, out var st) ? st : new PlatformAuthState();
+            bool loggedIn = auth.IsLoggedIn;
+
+            string loginStatusText = loggedIn
+                ? (string.IsNullOrWhiteSpace(auth.AccountName) ? "● Đã đăng nhập" : $"● Đã đăng nhập ({auth.AccountName})")
+                : "○ Chưa đăng nhập";
+
+            var group = platform switch
             {
                 FeaturePlatform.Facebook => new FeaturePlatformGroup
                 {
@@ -121,8 +152,7 @@ namespace FbAutoPoster.Views
                     AccentColor = "#1877F2",
                     BadgeBackground = "#EFF6FF",
                     BadgeForeground = "#1D4ED8",
-                    CountText = countText,
-                    Features = items
+                    SyncButtonText = "Đồng bộ nhóm"
                 },
                 FeaturePlatform.TikTok => new FeaturePlatformGroup
                 {
@@ -132,8 +162,7 @@ namespace FbAutoPoster.Views
                     AccentColor = "#111827",
                     BadgeBackground = "#FDF2F8",
                     BadgeForeground = "#BE185D",
-                    CountText = countText,
-                    Features = items
+                    SyncButtonText = "Đồng bộ nhóm"
                 },
                 _ => new FeaturePlatformGroup
                 {
@@ -143,10 +172,25 @@ namespace FbAutoPoster.Views
                     AccentColor = "#DC2626",
                     BadgeBackground = "#FEF2F2",
                     BadgeForeground = "#B91C1C",
-                    CountText = countText,
-                    Features = items
+                    SyncButtonText = "Đồng bộ nhóm"
                 }
             };
+
+            group.CountText = countText;
+            group.IsLoggedIn = loggedIn;
+            group.LoginStatusText = loginStatusText;
+            group.LoginBadgeBackground = loggedIn ? "#ECFDF5" : "#F3F4F6";
+            group.LoginBadgeForeground = loggedIn ? "#047857" : "#6B7280";
+            group.LoginStatusToolTip = loggedIn
+                ? $"{group.DisplayName}: Đã đăng nhập{(string.IsNullOrWhiteSpace(auth.AccountName) ? "" : $" ({auth.AccountName})")}"
+                : $"{group.DisplayName}: Chưa đăng nhập";
+            group.LoginButtonText = loggedIn ? "Đăng nhập lại" : "Đăng nhập";
+            group.CanLogin = !_isAnyTaskBusy;
+            group.CanLogout = !_isAnyTaskBusy && loggedIn;
+            group.CanSync = !_isAnyTaskBusy;
+            group.Features = items;
+
+            return group;
         }
 
         private void PlatformTab_Click(object sender, RoutedEventArgs e)
@@ -156,6 +200,24 @@ namespace FbAutoPoster.Views
                 _selectedPlatformTag = tag;
                 ApplyFilter();
             }
+        }
+
+        private void BtnPlatformLogin_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is Button btn && btn.Tag is FeaturePlatform platform)
+                LoginRequested?.Invoke(platform);
+        }
+
+        private void BtnPlatformLogout_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is Button btn && btn.Tag is FeaturePlatform platform)
+                LogoutRequested?.Invoke(platform);
+        }
+
+        private void BtnPlatformSync_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is Button btn && btn.Tag is FeaturePlatform platform)
+                SyncRequested?.Invoke(platform);
         }
 
         private void TxtSearchFeature_TextChanged(object sender, TextChangedEventArgs e)
