@@ -18,6 +18,7 @@ namespace FbAutoPoster
         private const string GroupStrollFeatureId = "group_stroll";
         private const string UnfollowAllFeatureId = "unfollow_all";
         private const string LeaveGroupsFeatureId = "leave_groups";
+        private const string VisitFriendsFeatureId = "visit_friends";
 
         private readonly StorageService _storage = new();
         private readonly FacebookPlaywrightService _fbService = new();
@@ -28,11 +29,13 @@ namespace FbAutoPoster
         private readonly FeatureItem _strollFeature;
         private readonly FeatureItem _unfollowFeature;
         private readonly FeatureItem _leaveGroupsFeature;
+        private readonly FeatureItem _visitFriendsFeature;
 
         private AutoPosterView? _autoPosterView;
         private StrollView? _strollView;
         private UnfollowView? _unfollowView;
         private LeaveGroupsView? _leaveGroupsView;
+        private VisitFriendsView? _visitFriendsView;
 
         private FeaturePlatform _activeDetailPlatform = FeaturePlatform.Facebook;
         private readonly PlatformAuthState _fbAuth = new();
@@ -120,8 +123,27 @@ namespace FbAutoPoster
                 IsEnabled = true
             };
 
+            _visitFriendsFeature = new FeatureItem
+            {
+                Id = VisitFriendsFeatureId,
+                Platform = FeaturePlatform.Facebook,
+                Category = "Facebook",
+                Name = "Ghé thăm & Like",
+                Subtitle = "Ghé tường bạn bè tương tác • theo dõi & Like bài",
+                Description = "Quét danh sách bạn bè tương tác gần đây, đang theo dõi và người theo dõi; sau đó tự động ghé tường từng người và Like các bài viết mới nhất.",
+                IconGlyph = "👋",
+                AccentColor = "#7C3AED",
+                AccentLightColor = "#F5F3FF",
+                StatusText = "Sẵn sàng",
+                StatusBackground = "#ECFDF5",
+                StatusForeground = "#047857",
+                IsAvailable = true,
+                IsEnabled = true
+            };
+
             _features.Add(_autoPosterFeature);
             _features.Add(_strollFeature);
+            _features.Add(_visitFriendsFeature);
             _features.Add(_unfollowFeature);
             _features.Add(_leaveGroupsFeature);
 
@@ -375,6 +397,7 @@ namespace FbAutoPoster
                 _strollView?.ReloadWorkspaceData();
                 _unfollowView?.ReloadWorkspaceData();
                 _leaveGroupsView?.ReloadWorkspaceData();
+                _visitFriendsView?.ReloadWorkspaceData();
                 RefreshFeatureSummaries();
 
                 LogFromTopBar($"Đã đồng bộ & cập nhật {latest.Groups.Count} nhóm, {latest.Identities.Count} tư cách cho toàn bộ tính năng.");
@@ -440,6 +463,8 @@ namespace FbAutoPoster
                     uf.AppendExternalLog(message);
                 else if (MainContentHost.Content is LeaveGroupsView lg)
                     lg.AppendExternalLog(message);
+                else if (MainContentHost.Content is VisitFriendsView vf)
+                    vf.AppendExternalLog(message);
             });
         }
 
@@ -510,6 +535,21 @@ namespace FbAutoPoster
             {
                 _leaveGroupsFeature.SummaryInfo = $"Hiện có {workspace.Groups.Count} nhóm đã đồng bộ sẵn để lọc và chọn rời";
             }
+
+            if (_visitFriendsView != null)
+            {
+                var stats = _visitFriendsView.GetSummaryStats();
+                _visitFriendsFeature.SummaryInfo = _visitFriendsView.LastVisitedCount > 0
+                    ? $"Đã ghé {_visitFriendsView.LastVisitedCount} người  •  {_visitFriendsView.LastTotalLikes} lượt Like"
+                    : $"Danh sách hiện có {stats.SelectedCount}/{stats.TotalCount} người được chọn";
+            }
+            else
+            {
+                var vfCfg = _storage.LoadVisitFriendsConfig();
+                _visitFriendsFeature.SummaryInfo = vfCfg.Targets.Count > 0
+                    ? $"Đã lưu {vfCfg.Targets.Count} bạn bè/theo dõi  •  {vfCfg.LikesPerProfile} bài Like/người"
+                    : $"Quét tương tác & theo dõi  •  Like {vfCfg.LikesPerProfile} bài mới/người";
+            }
         }
 
         private void OnFeatureSelected(FeatureItem feature)
@@ -518,6 +558,8 @@ namespace FbAutoPoster
                 OpenAutoPoster();
             else if (feature.Id == GroupStrollFeatureId)
                 OpenStroll();
+            else if (feature.Id == VisitFriendsFeatureId)
+                OpenVisitFriends();
             else if (feature.Id == UnfollowAllFeatureId)
                 OpenUnfollow();
             else if (feature.Id == LeaveGroupsFeatureId)
@@ -582,10 +624,23 @@ namespace FbAutoPoster
             ActivateFeatureDetailChrome(FeaturePlatform.Facebook, _leaveGroupsFeature.Name);
         }
 
+        private void OpenVisitFriends()
+        {
+            if (_visitFriendsView == null)
+            {
+                _visitFriendsView = new VisitFriendsView();
+                _visitFriendsView.BusyStateChanged += _ => UpdateRunningIndicators();
+            }
+
+            MainContentHost.Content = _visitFriendsView;
+            ActivateFeatureDetailChrome(FeaturePlatform.Facebook, _visitFriendsFeature.Name);
+        }
+
         private bool IsAnyTaskRunning()
             => _isMenuBusy
                || (_autoPosterView?.IsBusy == true)
                || (_strollView?.IsBusy == true)
+               || (_visitFriendsView?.IsBusy == true)
                || (_unfollowView?.IsBusy == true)
                || (_leaveGroupsView?.IsBusy == true);
 
@@ -595,11 +650,13 @@ namespace FbAutoPoster
             {
                 bool autoPosterBusy = _autoPosterView?.IsBusy == true;
                 bool strollBusy = _strollView?.IsBusy == true;
+                bool visitFriendsBusy = _visitFriendsView?.IsBusy == true;
                 bool unfollowBusy = _unfollowView?.IsBusy == true;
                 bool leaveGroupsBusy = _leaveGroupsView?.IsBusy == true;
 
                 UpdateFeatureCardStatus(_autoPosterFeature, autoPosterBusy);
                 UpdateFeatureCardStatus(_strollFeature, strollBusy);
+                UpdateFeatureCardStatus(_visitFriendsFeature, visitFriendsBusy);
                 UpdateFeatureCardStatus(_unfollowFeature, unfollowBusy);
                 UpdateFeatureCardStatus(_leaveGroupsFeature, leaveGroupsBusy);
 
@@ -607,6 +664,7 @@ namespace FbAutoPoster
                 if (_isMenuBusy) runningNames.Add("Tài khoản/Đồng bộ");
                 if (autoPosterBusy) runningNames.Add("Auto Poster");
                 if (strollBusy) runningNames.Add("Đi dạo");
+                if (visitFriendsBusy) runningNames.Add("Ghé thăm & Like");
                 if (unfollowBusy) runningNames.Add("Unfollow");
                 if (leaveGroupsBusy) runningNames.Add("Rời nhóm");
 
@@ -670,6 +728,7 @@ namespace FbAutoPoster
                 _menuCts?.Cancel();
                 _autoPosterView?.CancelRunningOperation();
                 _strollView?.CancelRunningOperation();
+                _visitFriendsView?.CancelRunningOperation();
                 _unfollowView?.CancelRunningOperation();
                 _leaveGroupsView?.CancelRunningOperation();
             }

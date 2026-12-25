@@ -14,6 +14,7 @@ namespace FbAutoPoster.Services
         private readonly string _strollConfigPath;
         private readonly string _unfollowConfigPath;
         private readonly string _leaveGroupConfigPath;
+        private readonly string _visitFriendsConfigPath;
 
         private static readonly JsonSerializerOptions JsonOptions = new()
         {
@@ -30,6 +31,7 @@ namespace FbAutoPoster.Services
             _strollConfigPath = Path.Combine(_dataDir, "stroll_config.json");
             _unfollowConfigPath = Path.Combine(_dataDir, "unfollow_config.json");
             _leaveGroupConfigPath = Path.Combine(_dataDir, "leave_group_config.json");
+            _visitFriendsConfigPath = Path.Combine(_dataDir, "visit_friends_config.json");
         }
 
         public List<PostTemplate> LoadTemplates()
@@ -140,6 +142,28 @@ namespace FbAutoPoster.Services
         {
             string json = JsonSerializer.Serialize(config, JsonOptions);
             File.WriteAllText(_leaveGroupConfigPath, json);
+        }
+
+        public VisitFriendsConfig LoadVisitFriendsConfig()
+        {
+            if (!File.Exists(_visitFriendsConfigPath))
+                return new VisitFriendsConfig();
+
+            try
+            {
+                string json = File.ReadAllText(_visitFriendsConfigPath);
+                return JsonSerializer.Deserialize<VisitFriendsConfig>(json, JsonOptions) ?? new VisitFriendsConfig();
+            }
+            catch
+            {
+                return new VisitFriendsConfig();
+            }
+        }
+
+        public void SaveVisitFriendsConfig(VisitFriendsConfig config)
+        {
+            string json = JsonSerializer.Serialize(config, JsonOptions);
+            File.WriteAllText(_visitFriendsConfigPath, json);
         }
 
         private static AccountWorkspaceData CreateSampleWorkspace()

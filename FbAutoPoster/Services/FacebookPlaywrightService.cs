@@ -333,55 +333,189 @@ namespace FbAutoPoster.Services
                 log($"Cảnh báo khi quét Fanpage: {ex.Message} (bạn vẫn có thể thêm Fanpage thủ công).");
             }
 
-            // 3. Quét danh sách Group đã tham gia
+            // 3. Quét danh sách Group đã tham gia (cuộn thông minh + chờ tải đến khi thực sự hết danh sách)
             log("Đang truy cập danh sách Nhóm đã tham gia (facebook.com/groups/joins/)...");
             await page.GotoAsync("https://www.facebook.com/groups/joins/", new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 60000 });
-            await Task.Delay(3000, ct);
+            await Task.Delay(3500, ct);
 
-            // Cuộn trang để tải thêm nhóm
-            for (int i = 0; i < 8; i++)
+            // Di chuột vào giữa trang để thao tác cuộn luôn tác động đúng vùng danh sách chính
+            try
             {
-                ct.ThrowIfCancellationRequested();
-                await page.Mouse.WheelAsync(0, 2200);
-                await Task.Delay(1200, ct);
+                var vp = page.ViewportSize;
+                int midX = vp != null ? vp.Width / 2 : 640;
+                int midY = vp != null ? vp.Height / 2 : 360;
+                await page.Mouse.MoveAsync(midX, midY);
             }
+            catch { }
 
-            var rawGroups = await page.EvaluateAsync<string[][]>(@"() => {
-                const map = new Map();
-                const anchors = document.querySelectorAll('a[href*=""/groups/""]');
-                for (const a of anchors) {
-                    const href = a.href || '';
-                    const match = href.match(/https:\/\/www\.facebook\.com\/groups\/([^\/\?\#]+)/i);
-                    if (!match) continue;
-                    const slug = match[1].toLowerCase();
-                    if (['feed', 'discover', 'joins', 'create', 'notifications', 'search'].includes(slug)) continue;
+            var collectedGroups = new Dictionary<string, FacebookGroupItem>(StringComparer.OrdinalIgnoreCase);
 
-                    const text = (a.innerText || '').trim().split('\n')[0].trim();
-                    if (!text || text.length < 2) continue;
-                    if (text.toLowerCase() === 'xem nhóm' || text.toLowerCase() === 'view group') continue;
+            async Task<int> CollectVisibleGroupsAsync()
+            {
+                var batch = await page.EvaluateAsync<string[][]>(@"() => {
+                    const map = new Map();
+                    const root = document.querySelector('[role=""main""]') || document;
+                    const anchors = root.querySelectorAll('a[href*=""/groups/""]');
+                    const ignoredSlugs = new Set(['feed', 'discover', 'joins', 'create', 'notifications', 'search', 'categories']);
+                    for (const a of anchors) {
+                        const href = a.href || '';
+                        const match = href.match(/https:\/\/www\.facebook\.com\/groups\/([^\/\?\#]+)/i);
+                        if (!match) continue;
+                        const slug = match[1].toLowerCase();
+                        if (ignoredSlugs.has(slug)) continue;
 
-                    const normalizedUrl = `https://www.facebook.com/groups/${match[1]}/`;
-                    if (!map.has(slug) || text.length > map.get(slug).name.length) {
-                        map.set(slug, { id: match[1], name: text, url: normalizedUrl });
+                        const text = (a.innerText || '').trim().split('\n')[0].trim();
+                        if (!text || text.length < 2) continue;
+                        const lower = text.toLowerCase();
+                        if (lower === 'xem nhóm' || lower === 'view group' || lower === 'tham gia' || lower === 'join') continue;
+
+                        const normalizedUrl = `https://www.facebook.com/groups/${match[1]}/`;
+                        if (!map.has(slug) || text.length > map.get(slug).name.length) {
+                            map.set(slug, { id: match[1], name: text, url: normalizedUrl });
+                        }
+                    }
+                    return Array.from(map.values()).map(x => [x.id, x.name, x.url]);
+                }");
+
+                int added = 0;
+                if (batch != null)
+                {
+                    foreach (var g in batch)
+                    {
+                        if (g.Length < 3) continue;
+                        string key = g[0];
+                        if (!collectedGroups.TryGetValue(key, out var existing))
+                        {
+                            collectedGroups[key] = new FacebookGroupItem
+                            {
+                                GroupId = g[0],
+                                GroupName = g[1],
+                                GroupUrl = g[2]
+                            };
+                            added++;
+                        }
+                        else if (g[1].Length > existing.GroupName.Length)
+                        {
+                            existing.GroupName = g[1];
+                        }
                     }
                 }
-                return Array.from(map.values()).map(x => [x.id, x.name, x.url]);
-            }");
+                return added;
+            }
 
-            if (rawGroups != null)
+            async Task<(long ScrollHeight, bool IsLoading)> ScrollGroupsListDownAsync(bool nudgeUpFirst)
             {
-                foreach (var g in rawGroups)
+                if (nudgeUpFirst)
                 {
-                    if (g.Length < 3) continue;
-                    result.Groups.Add(new FacebookGroupItem
+                    // Nhích ngược lên nhẹ rồi cuộn xuống đáy để kích hoạt lại lazy-load của Facebook nếu bị kẹt
+                    await page.EvaluateAsync(@"() => {
+                        window.scrollBy(0, -400);
+                        const main = document.querySelector('[role=""main""]');
+                        if (main) {
+                            for (const el of main.querySelectorAll('div')) {
+                                if (el.scrollHeight > el.clientHeight + 200) {
+                                    const ov = window.getComputedStyle(el).overflowY;
+                                    if (ov === 'auto' || ov === 'scroll') el.scrollTop = Math.max(0, el.scrollTop - 400);
+                                }
+                            }
+                        }
+                    }");
+                    await Task.Delay(500, ct);
+                }
+
+                await page.EvaluateAsync(@"() => {
+                    window.scrollTo(0, document.body.scrollHeight);
+                    const main = document.querySelector('[role=""main""]');
+                    if (main) {
+                        for (const el of main.querySelectorAll('div')) {
+                            if (el.scrollHeight > el.clientHeight + 200) {
+                                const ov = window.getComputedStyle(el).overflowY;
+                                if (ov === 'auto' || ov === 'scroll') el.scrollTop = el.scrollHeight;
+                            }
+                        }
+                    }
+                }");
+                await page.Mouse.WheelAsync(0, 2400);
+
+                var state = await page.EvaluateAsync<long[]>(@"() => {
+                    let maxH = Math.max(document.body.scrollHeight || 0, document.documentElement.scrollHeight || 0);
+                    const main = document.querySelector('[role=""main""]');
+                    if (main) {
+                        for (const el of main.querySelectorAll('div')) {
+                            if (el.scrollHeight > el.clientHeight + 200) {
+                                const ov = window.getComputedStyle(el).overflowY;
+                                if (ov === 'auto' || ov === 'scroll') maxH = Math.max(maxH, el.scrollHeight);
+                            }
+                        }
+                    }
+                    const loadingEl = (main || document).querySelector('[role=""progressbar""], [aria-label*=""Đang tải""], [aria-label*=""Loading""]');
+                    const isLoading = loadingEl && loadingEl.getBoundingClientRect().height > 0 ? 1 : 0;
+                    return [maxH, isLoading];
+                }");
+
+                return (state != null && state.Length > 0 ? state[0] : 0, state != null && state.Length > 1 && state[1] == 1);
+            }
+
+            await CollectVisibleGroupsAsync();
+            log($"  → Đợt đầu tải được {collectedGroups.Count} nhóm, đang cuộn xuống tải toàn bộ...");
+
+            const int maxScrollRounds = 100;
+            const int maxNoGrowthRounds = 4;
+            int noGrowthRounds = 0;
+            long lastScrollHeight = 0;
+
+            for (int round = 1; round <= maxScrollRounds; round++)
+            {
+                ct.ThrowIfCancellationRequested();
+
+                bool nudge = noGrowthRounds >= 2;
+                var (heightAfterScroll, isLoading) = await ScrollGroupsListDownAsync(nudge);
+
+                // Chờ ít nhất 2 giây; nếu Facebook đang hiện spinner tải thêm thì đợi thêm tối đa 4 giây nữa
+                await Task.Delay(2000, ct);
+                if (isLoading)
+                {
+                    for (int w = 0; w < 8; w++)
                     {
-                        GroupId = g[0],
-                        GroupName = g[1],
-                        GroupUrl = g[2]
-                    });
+                        ct.ThrowIfCancellationRequested();
+                        await Task.Delay(500, ct);
+                        bool stillLoading = await page.EvaluateAsync<bool>(@"() => {
+                            const main = document.querySelector('[role=""main""]') || document;
+                            const el = main.querySelector('[role=""progressbar""], [aria-label*=""Đang tải""], [aria-label*=""Loading""]');
+                            return Boolean(el && el.getBoundingClientRect().height > 0);
+                        }");
+                        if (!stillLoading) break;
+                    }
+                }
+
+                int newlyAdded = await CollectVisibleGroupsAsync();
+                long currentHeight = await page.EvaluateAsync<long>(@"() => Math.max(document.body.scrollHeight || 0, document.documentElement.scrollHeight || 0)");
+                heightAfterScroll = Math.Max(heightAfterScroll, currentHeight);
+
+                if (newlyAdded > 0)
+                {
+                    noGrowthRounds = 0;
+                    lastScrollHeight = heightAfterScroll;
+                    log($"  → Đã tải được {collectedGroups.Count} nhóm (+{newlyAdded}), tiếp tục cuộn...");
+                }
+                else if (heightAfterScroll > lastScrollHeight + 50)
+                {
+                    // Chiều cao trang vẫn tăng (đang render khung chờ), chưa vội dừng
+                    noGrowthRounds = 0;
+                    lastScrollHeight = heightAfterScroll;
+                }
+                else
+                {
+                    noGrowthRounds++;
+                    if (noGrowthRounds >= maxNoGrowthRounds)
+                    {
+                        log($"  → Đã chạm cuối danh sách (không còn nhóm mới sau {maxNoGrowthRounds} lần cuộn liên tiếp).");
+                        break;
+                    }
                 }
             }
 
+            result.Groups.AddRange(collectedGroups.Values);
             log($"Đồng bộ hoàn tất: {result.Groups.Count} nhóm và {result.Identities.Count} tư cách đăng.");
             return result;
         }
@@ -2155,6 +2289,41 @@ namespace FbAutoPoster.Services
                         return true;
                     }
                 }
+
+                // Fallback 2 (tường cá nhân / Profile Timeline): tìm từ nút Thích/Like đi ngược lên khung bài viết gần nhất
+                const allBtns = Array.from(container.querySelectorAll('[role=""button""], button'));
+                for (const btn of allBtns) {
+                    if (btn.closest('[role=""dialog""], [role=""alertdialog""], [data-fbap-strolled=""1""]')) continue;
+                    const rect = btn.getBoundingClientRect();
+                    const style = window.getComputedStyle(btn);
+                    if (rect.width <= 0 || rect.height <= 0 || style.display === 'none' || style.visibility === 'hidden') continue;
+                    const aria = (btn.getAttribute('aria-label') || '').trim();
+                    const txt = (btn.innerText || '').trim().replace(/\s+/g, ' ');
+                    const isLike = /^(Bày tỏ cảm xúc Thích|Thích|Gỡ Thích|Gỡ bày tỏ cảm xúc|Like|React Like|Remove Like|Unlike)(\s|$)/i.test(aria) ||
+                                   /^(Thích|Like)$/i.test(txt);
+                    if (!isLike) continue;
+
+                    let card = btn.parentElement;
+                    let candidate = null;
+                    for (let d = 0; d < 12 && card && card !== container && card !== document.body; d++) {
+                        const cr = card.getBoundingClientRect();
+                        if (cr.width >= 250 && cr.height >= 120 && cr.height <= 3200) {
+                            // Tránh chọn container lớn chứa nhiều bài viết khác nhau
+                            const likeCountInside = card.querySelectorAll('[aria-label^=""Bày tỏ cảm xúc Thích""], [aria-label=""Thích""], [aria-label=""Like""], [aria-label^=""React Like""]').length;
+                            if (likeCountInside <= 2) {
+                                candidate = card;
+                            } else {
+                                break;
+                            }
+                        }
+                        card = card.parentElement;
+                    }
+                    if (candidate && candidate.getAttribute('data-fbap-strolled') !== '1' && !candidate.closest('[data-fbap-strolled=""1""]')) {
+                        candidate.setAttribute('data-fbap-strolled', '1');
+                        candidate.setAttribute('data-fbap-post-id', tag);
+                        return true;
+                    }
+                }
                 return false;
             }", tag);
 
@@ -3147,6 +3316,552 @@ namespace FbAutoPoster.Services
             group.StatusText = "Đã rời nhóm";
             log($"  ✓ Đã rời nhóm thành công: {group.GroupName}");
             return true;
+        }
+
+        // ==========================================
+        // TÍNH NĂNG GHÉ THĂM BẠN BÈ TƯƠNG TÁC / THEO DÕI & LIKE BÀI VIẾT
+        // ==========================================
+
+        private sealed class ScrapedProfileEntry
+        {
+            [JsonPropertyName("key")]
+            public string Key { get; set; } = string.Empty;
+
+            [JsonPropertyName("name")]
+            public string Name { get; set; } = string.Empty;
+
+            [JsonPropertyName("url")]
+            public string Url { get; set; } = string.Empty;
+        }
+
+        /// <summary>
+        /// Quét danh sách bạn bè tương tác gần đây, bạn bè, đang theo dõi và người theo dõi trên Facebook.
+        /// </summary>
+        public async Task<List<VisitTargetItem>> ScanRecentContactsAsync(
+            PostingIdentity identity,
+            VisitFriendsScanOptions options,
+            Action<string> log,
+            CancellationToken ct)
+        {
+            using var playwright = await Playwright.CreateAsync();
+            await using var context = await LaunchPersistentBrowserAsync(playwright, options.BrowserChannel, headless: false, log);
+            var page = context.Pages.Count > 0 ? context.Pages[0] : await context.NewPageAsync();
+
+            log("Đang mở Facebook và kiểm tra phiên đăng nhập...");
+            await page.GotoAsync("https://www.facebook.com/", new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 60000 });
+            await Task.Delay(2500, ct);
+
+            if (page.Url.Contains("login", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException("Chưa đăng nhập Facebook. Hãy bấm 'Đăng nhập' trước.");
+            }
+
+            await TrySwitchIdentityAsync(page, identity, log, ct);
+            return await ScanRecentContactsOnPageAsync(page, options, log, ct);
+        }
+
+        private async Task<List<VisitTargetItem>> ScanRecentContactsOnPageAsync(
+            IPage page,
+            VisitFriendsScanOptions options,
+            Action<string> log,
+            CancellationToken ct)
+        {
+            var session = await GetFacebookSessionIdentityAsync(page);
+            int maxPerSource = Math.Clamp(options.MaxProfilesPerSource, 1, 100);
+            var merged = new Dictionary<string, (VisitTargetItem Item, List<string> Sources)>(StringComparer.OrdinalIgnoreCase);
+
+            void MergeEntries(IEnumerable<ScrapedProfileEntry> entries, string sourceLabel)
+            {
+                int added = 0;
+                foreach (var e in entries)
+                {
+                    if (added >= maxPerSource) break;
+                    if (string.IsNullOrWhiteSpace(e.Key) || string.IsNullOrWhiteSpace(e.Url) || string.IsNullOrWhiteSpace(e.Name))
+                        continue;
+
+                    // Loại trừ chính mình
+                    if (!string.IsNullOrWhiteSpace(session.PersonalUserId) &&
+                        (e.Key.Equals(session.PersonalUserId, StringComparison.OrdinalIgnoreCase) ||
+                         e.Url.Contains($"id={session.PersonalUserId}", StringComparison.OrdinalIgnoreCase)))
+                        continue;
+
+                    if (!string.IsNullOrWhiteSpace(session.ActiveAccountId) &&
+                        (e.Key.Equals(session.ActiveAccountId, StringComparison.OrdinalIgnoreCase) ||
+                         e.Url.Contains($"id={session.ActiveAccountId}", StringComparison.OrdinalIgnoreCase)))
+                        continue;
+
+                    if (!string.IsNullOrWhiteSpace(session.ActiveName) && ProfileNamesMatch(e.Name, session.ActiveName))
+                        continue;
+
+                    if (merged.TryGetValue(e.Key, out var existing))
+                    {
+                        if (!existing.Sources.Contains(sourceLabel, StringComparer.OrdinalIgnoreCase))
+                        {
+                            existing.Sources.Add(sourceLabel);
+                            existing.Item.SourceLabel = string.Join(", ", existing.Sources);
+                        }
+                        if (e.Name.Length > existing.Item.DisplayName.Length && !e.Name.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                        {
+                            existing.Item.DisplayName = e.Name;
+                        }
+                    }
+                    else
+                    {
+                        var item = new VisitTargetItem
+                        {
+                            ProfileId = e.Key,
+                            DisplayName = e.Name,
+                            ProfileUrl = e.Url,
+                            SourceLabel = sourceLabel,
+                            IsSelected = true,
+                            StatusText = "Sẵn sàng"
+                        };
+                        merged[e.Key] = (item, new List<string> { sourceLabel });
+                        added++;
+                    }
+                }
+            }
+
+            if (options.IncludeRecentInteractions)
+            {
+                ct.ThrowIfCancellationRequested();
+                log("Đang quét người tương tác gần đây từ Thông báo (facebook.com/notifications)...");
+                var notifEntries = await ScrapeProfilesFromNotificationsAsync(page, maxPerSource, ct);
+                MergeEntries(notifEntries, "Tương tác");
+                log($"  → Quét được {notifEntries.Count} người từ Thông báo tương tác.");
+            }
+
+            if (options.IncludeFriends)
+            {
+                ct.ThrowIfCancellationRequested();
+                log("Đang quét danh sách Bạn bè tương tác gần đây (facebook.com/me/friends)...");
+                var friendEntries = await ScrapeProfilesFromListPageAsync(page, "https://www.facebook.com/me/friends", null, maxPerSource, ct);
+                MergeEntries(friendEntries, "Bạn bè");
+                log($"  → Quét được {friendEntries.Count} người từ danh sách Bạn bè.");
+            }
+
+            if (options.IncludeFollowing)
+            {
+                ct.ThrowIfCancellationRequested();
+                log("Đang quét danh sách Đang theo dõi (facebook.com/me/following)...");
+                var followingEntries = await ScrapeProfilesFromListPageAsync(page, "https://www.facebook.com/me/following", "^(Đang theo dõi|Following)$", maxPerSource, ct);
+                MergeEntries(followingEntries, "Đang theo dõi");
+                log($"  → Quét được {followingEntries.Count} người từ Đang theo dõi.");
+            }
+
+            if (options.IncludeFollowers)
+            {
+                ct.ThrowIfCancellationRequested();
+                log("Đang quét danh sách Người theo dõi (facebook.com/me/followers)...");
+                var followerEntries = await ScrapeProfilesFromListPageAsync(page, "https://www.facebook.com/me/followers", "^(Người theo dõi|Followers)$", maxPerSource, ct);
+                MergeEntries(followerEntries, "Người theo dõi");
+                log($"  → Quét được {followerEntries.Count} người từ Người theo dõi.");
+            }
+
+            // Ưu tiên người xuất hiện ở nhiều nguồn hoặc có tương tác gần đây lên đầu
+            var result = merged.Values
+                .OrderByDescending(x => x.Sources.Contains("Tương tác"))
+                .ThenByDescending(x => x.Sources.Count)
+                .Select(x => x.Item)
+                .ToList();
+
+            log($"=== Hoàn tất quét: tìm thấy {result.Count} hồ sơ duy nhất để ghé thăm & Like ===");
+            return result;
+        }
+
+        private static async Task<List<ScrapedProfileEntry>> ScrapeProfilesFromNotificationsAsync(
+            IPage page,
+            int maxCount,
+            CancellationToken ct)
+        {
+            var results = new List<ScrapedProfileEntry>();
+            try
+            {
+                await page.GotoAsync("https://www.facebook.com/notifications", new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 60000 });
+                await Task.Delay(3000, ct);
+
+                int scrollRounds = Math.Min(6, Math.Max(2, maxCount / 8));
+                for (int i = 0; i < scrollRounds; i++)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    await page.Mouse.WheelAsync(0, 1200);
+                    await Task.Delay(1100, ct);
+                }
+
+                var raw = await page.EvaluateAsync<ScrapedProfileEntry[]>(@"() => {
+                    const reserved = new Set([
+                        'groups','pages','events','watch','marketplace','messages','notifications','friends',
+                        'settings','help','ads','ad_center','latest','photo','photo.php','videos','reel','reels',
+                        'stories','gaming','memories','search','hashtag','business','login','privacy','policies',
+                        'me','home','bookmarks','live','video','story.php','permalink.php','sharer','share','l.php',
+                        'fundraisers','profile','saved','feeds','professional_dashboard','composer','ajax','api'
+                    ]);
+                    const badName = /^(xem tất cả|see all|chưa đọc|unread|tất cả|all|đánh dấu|mark as|thông báo|notifications|mới|trước đó|earlier|new|facebook)$/i;
+                    const map = new Map();
+                    const main = document.querySelector('[role=""main""]') || document.body;
+                    const links = Array.from(main.querySelectorAll('a[href]'));
+
+                    for (const a of links) {
+                        const rawHref = a.href || '';
+                        if (!rawHref.includes('facebook.com/')) continue;
+                        let u;
+                        try { u = new URL(rawHref); } catch { continue; }
+                        if (!u.hostname.includes('facebook.com')) continue;
+
+                        const pathParts = u.pathname.split('/').filter(Boolean);
+                        let key = '';
+                        let profileUrl = '';
+
+                        if (pathParts.length === 1 && pathParts[0].toLowerCase() === 'profile.php') {
+                            const id = u.searchParams.get('id');
+                            if (id && /^\d+$/.test(id)) {
+                                key = id;
+                                profileUrl = 'https://www.facebook.com/profile.php?id=' + id;
+                            }
+                        } else if (pathParts.length >= 1) {
+                            const first = pathParts[0];
+                            const firstLower = first.toLowerCase();
+                            if (!reserved.has(firstLower) && first.length >= 2) {
+                                // Chấp nhận link profile trực tiếp hoặc link bài viết dạng /username/posts/...
+                                if (pathParts.length === 1 || /^(posts|videos|photos|reels)$/i.test(pathParts[1])) {
+                                    key = firstLower;
+                                    profileUrl = 'https://www.facebook.com/' + first;
+                                }
+                            }
+                        }
+
+                        if (!key || !profileUrl) continue;
+
+                        // Lấy tên từ thẻ <strong> đầu tiên trong thông báo hoặc text của link
+                        let name = '';
+                        const strong = a.querySelector('strong, b');
+                        if (strong && strong.innerText) {
+                            name = strong.innerText.trim().split('\n')[0].trim();
+                        }
+                        if (!name) {
+                            const firstLine = (a.innerText || '').trim().split('\n')[0].trim();
+                            if (firstLine.length >= 2 && firstLine.length <= 60) {
+                                name = firstLine;
+                            }
+                        }
+                        if (!name || name.length < 2 || name.length > 80 || badName.test(name)) continue;
+                        if (/\d+\s*(giờ|phút|ngày|tuần|tháng|năm|hr|min|day|wk)/i.test(name)) continue;
+
+                        if (!map.has(key)) {
+                            map.set(key, { key, name, url: profileUrl });
+                        }
+                    }
+                    return Array.from(map.values());
+                }");
+
+                if (raw != null)
+                {
+                    results.AddRange(raw.Take(maxCount));
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch
+            {
+                // Trả về danh sách đã quét được (nếu có)
+            }
+
+            return results;
+        }
+
+        private static async Task<List<ScrapedProfileEntry>> ScrapeProfilesFromListPageAsync(
+            IPage page,
+            string listUrl,
+            string? tabNameRegex,
+            int maxCount,
+            CancellationToken ct)
+        {
+            var results = new List<ScrapedProfileEntry>();
+            try
+            {
+                await page.GotoAsync(listUrl, new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 60000 });
+                await Task.Delay(3200, ct);
+
+                if (!string.IsNullOrWhiteSpace(tabNameRegex))
+                {
+                    try
+                    {
+                        var tab = page.Locator("[role='main'] [role='tab']")
+                            .Filter(new LocatorFilterOptions { HasTextRegex = new Regex(tabNameRegex, RegexOptions.IgnoreCase) })
+                            .First;
+                        if (await tab.CountAsync() > 0 && await tab.IsVisibleAsync())
+                        {
+                            string? selected = await tab.GetAttributeAsync("aria-selected");
+                            if (!string.Equals(selected, "true", StringComparison.OrdinalIgnoreCase))
+                            {
+                                await tab.ClickAsync();
+                                await Task.Delay(2500, ct);
+                            }
+                        }
+                    }
+                    catch
+                    {
+                        // Bỏ qua nếu tab đã đang mở sẵn
+                    }
+                }
+
+                int scrollRounds = Math.Min(8, Math.Max(2, maxCount / 8));
+                for (int i = 0; i < scrollRounds; i++)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    await page.Mouse.WheelAsync(0, 1400);
+                    await Task.Delay(1200, ct);
+                }
+
+                var raw = await page.EvaluateAsync<ScrapedProfileEntry[]>(@"() => {
+                    const reserved = new Set([
+                        'groups','pages','events','watch','marketplace','messages','notifications','friends',
+                        'settings','help','ads','ad_center','latest','photo','photo.php','videos','reel','reels',
+                        'stories','gaming','memories','search','hashtag','business','login','privacy','policies',
+                        'me','home','bookmarks','live','video','story.php','permalink.php','sharer','share','l.php',
+                        'fundraisers','profile','saved','feeds','professional_dashboard','composer','ajax','api',
+                        'about','followers','following','friends_all','friends_recent','friends_mutual','sk'
+                    ]);
+                    const badName = /^(bạn chung|mutual friend|xem tất cả|see all|chỉnh sửa|edit|thêm bạn bè|add friend|nhắn tin|message|theo dõi|đang theo dõi|follow|following|người theo dõi|followers|bạn bè|friends|lời mời|requests|gợi ý|suggestions|sinh nhật|birthdays|tất cả bạn bè|all friends|đã thêm gần đây|recently added)$/i;
+                    const map = new Map();
+                    const main = document.querySelector('[role=""main""]') || document.body;
+                    const links = Array.from(main.querySelectorAll('a[href]'));
+
+                    for (const a of links) {
+                        if (a.closest('[role=""tablist""], [role=""navigation""]')) continue;
+                        const rect = a.getBoundingClientRect();
+                        if (rect.width <= 0 || rect.height <= 0) continue;
+
+                        const rawHref = a.href || '';
+                        if (!rawHref.includes('facebook.com/')) continue;
+                        let u;
+                        try { u = new URL(rawHref); } catch { continue; }
+                        if (!u.hostname.includes('facebook.com')) continue;
+
+                        const pathParts = u.pathname.split('/').filter(Boolean);
+                        let key = '';
+                        let profileUrl = '';
+
+                        if (pathParts.length === 1 && pathParts[0].toLowerCase() === 'profile.php') {
+                            const id = u.searchParams.get('id');
+                            const sk = u.searchParams.get('sk') || '';
+                            if (sk) continue; // Bỏ qua các tab con như ?id=...&sk=friends
+                            if (id && /^\d+$/.test(id)) {
+                                key = id;
+                                profileUrl = 'https://www.facebook.com/profile.php?id=' + id;
+                            }
+                        } else if (pathParts.length === 1) {
+                            const first = pathParts[0];
+                            const firstLower = first.toLowerCase();
+                            if (!reserved.has(firstLower) && first.length >= 2) {
+                                key = firstLower;
+                                profileUrl = 'https://www.facebook.com/' + first;
+                            }
+                        }
+
+                        if (!key || !profileUrl) continue;
+
+                        const text = (a.innerText || '').trim().split('\n')[0].trim();
+                        if (!text || text.length < 2 || text.length > 80) continue;
+                        if (badName.test(text)) continue;
+                        if (/^\d+\s*(bạn chung|mutual|người theo dõi|followers)/i.test(text)) continue;
+
+                        if (!map.has(key)) {
+                            map.set(key, { key, name: text, url: profileUrl });
+                        }
+                    }
+                    return Array.from(map.values());
+                }");
+
+                if (raw != null)
+                {
+                    results.AddRange(raw.Take(maxCount));
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch
+            {
+                // Bỏ qua lỗi từng nguồn riêng lẻ
+            }
+
+            return results;
+        }
+
+        /// <summary>
+        /// Ghé thăm tuần tự tường cá nhân của danh sách bạn bè / người theo dõi đã chọn và Like bài viết mới nhất của họ.
+        /// </summary>
+        public async Task<(int VisitedCount, int TotalLikes)> VisitProfilesAndLikeAsync(
+            PostingIdentity identity,
+            IReadOnlyList<VisitTargetItem> targets,
+            VisitFriendsRunOptions options,
+            Action<string> log,
+            CancellationToken ct)
+        {
+            using var playwright = await Playwright.CreateAsync();
+            await using var context = await LaunchPersistentBrowserAsync(playwright, options.BrowserChannel, headless: false, log);
+            var page = context.Pages.Count > 0 ? context.Pages[0] : await context.NewPageAsync();
+
+            log("Đang mở Facebook và kiểm tra phiên đăng nhập...");
+            await page.GotoAsync("https://www.facebook.com/", new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 60000 });
+            await Task.Delay(2500, ct);
+
+            if (page.Url.Contains("login", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException("Chưa đăng nhập Facebook. Hãy bấm 'Đăng nhập' trước.");
+            }
+
+            await TrySwitchIdentityAsync(page, identity, log, ct);
+
+            int visitedCount = 0;
+            int totalLikes = 0;
+
+            for (int i = 0; i < targets.Count; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                var target = targets[i];
+                target.StatusText = "Đang ghé thăm...";
+                log($"[{i + 1}/{targets.Count}] Đang ghé tường: {target.DisplayName} ({target.ProfileUrl})");
+
+                try
+                {
+                    int likedForProfile = await VisitSingleProfileAndLikeAsync(page, target, options, log, ct);
+                    visitedCount++;
+                    totalLikes += likedForProfile;
+                }
+                catch (OperationCanceledException)
+                {
+                    target.StatusText = "Đã hủy";
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    target.StatusText = "Lỗi";
+                    log($"[{i + 1}/{targets.Count}] LỖI khi ghé '{target.DisplayName}': {ex.Message}");
+                }
+
+                if (i < targets.Count - 1)
+                {
+                    int minSec = Math.Max(2, options.MinProfileDelaySeconds);
+                    int maxSec = Math.Max(minSec, options.MaxProfileDelaySeconds);
+                    int waitSec = Random.Shared.Next(minSec, maxSec + 1);
+                    log($"Đang nghỉ {waitSec} giây trước khi ghé người tiếp theo...");
+                    for (int s = waitSec; s > 0; s--)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        await Task.Delay(1000, ct);
+                    }
+                }
+            }
+
+            return (visitedCount, totalLikes);
+        }
+
+        private async Task<int> VisitSingleProfileAndLikeAsync(
+            IPage page,
+            VisitTargetItem target,
+            VisitFriendsRunOptions options,
+            Action<string> log,
+            CancellationToken ct)
+        {
+            await page.GotoAsync(target.ProfileUrl, new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 60000 });
+            await Task.Delay(3000, ct);
+
+            await DismissPreComposerModalsAsync(page, log, ct);
+
+            // Cuộn nhẹ xuống dưới phần ảnh bìa/tiểu sử để Facebook tải các bài viết trên tường
+            await page.Mouse.WheelAsync(0, 650);
+            await Task.Delay(1500, ct);
+
+            int likesGoal = Math.Max(1, options.LikesPerProfile);
+            int maxPostsToInspect = Math.Max(likesGoal * 2 + 2, 6);
+            int inspected = 0;
+            int likedCount = 0;
+            int emptyScrolls = 0;
+            int postCounter = 0;
+
+            while (likedCount < likesGoal && inspected < maxPostsToInspect)
+            {
+                ct.ThrowIfCancellationRequested();
+
+                var postLocator = await TryFindNextUnstrolledPostAsync(page, ++postCounter);
+                if (postLocator == null)
+                {
+                    emptyScrolls++;
+                    if (emptyScrolls > 6)
+                    {
+                        log("  → Không thấy thêm bài viết công khai nào trên tường này.");
+                        break;
+                    }
+
+                    await page.Mouse.WheelAsync(0, Random.Shared.Next(650, 1050));
+                    await Task.Delay(Random.Shared.Next(1300, 2100), ct);
+                    continue;
+                }
+
+                emptyScrolls = 0;
+                inspected++;
+
+                try
+                {
+                    await postLocator.EvaluateAsync("el => el.scrollIntoView({ behavior: 'smooth', block: 'center' })");
+                }
+                catch
+                {
+                    // Bỏ qua nếu DOM thay đổi
+                }
+
+                await Task.Delay(Random.Shared.Next(1000, 1800), ct);
+
+                if (options.DryRun)
+                {
+                    likedCount++;
+                    target.StatusText = $"[Dry Run] Tìm thấy {likedCount}/{likesGoal} bài";
+                    log($"  [Bài #{inspected}] [Dry Run] Tìm thấy bài viết (KHÔNG bấm Like thật).");
+                }
+                else
+                {
+                    if (await TryLikePostAsync(postLocator, ct))
+                    {
+                        likedCount++;
+                        target.StatusText = $"Đang Like ({likedCount}/{likesGoal})";
+                        log($"  [Bài #{inspected}] ✓ Đã Like ({likedCount}/{likesGoal}).");
+
+                        if (likedCount < likesGoal)
+                        {
+                            int minLikeMs = Math.Max(1, options.MinLikeDelaySeconds) * 1000;
+                            int maxLikeMs = Math.Max(minLikeMs, options.MaxLikeDelaySeconds * 1000);
+                            int waitMs = Random.Shared.Next(minLikeMs, maxLikeMs + 1);
+                            for (int w = 0; w < waitMs; w += 500)
+                            {
+                                ct.ThrowIfCancellationRequested();
+                                await Task.Delay(Math.Min(500, waitMs - w), ct);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        log($"  [Bài #{inspected}] - Bỏ qua (đã Like trước đó hoặc không có nút Like).");
+                    }
+                }
+
+                if (likedCount < likesGoal && inspected < maxPostsToInspect)
+                {
+                    await page.Mouse.WheelAsync(0, Random.Shared.Next(400, 750));
+                    await Task.Delay(Random.Shared.Next(900, 1500), ct);
+                }
+            }
+
+            string prefix = options.DryRun ? "[Dry Run] " : string.Empty;
+            target.StatusText = likedCount > 0
+                ? $"{prefix}Xong (Like: {likedCount}/{likesGoal})"
+                : $"{prefix}Xong (không có bài mới để Like)";
+            log($"  ✓ Hoàn tất ghé '{target.DisplayName}': đã Like {likedCount}/{likesGoal} bài (kiểm tra {inspected} bài).");
+            return likedCount;
         }
 
         private static async Task<string?> TryReadCurrentProfileNameAsync(IPage page)
