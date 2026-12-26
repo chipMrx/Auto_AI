@@ -19,10 +19,15 @@ namespace FbAutoPoster
         private const string UnfollowAllFeatureId = "unfollow_all";
         private const string LeaveGroupsFeatureId = "leave_groups";
         private const string VisitFriendsFeatureId = "visit_friends";
+        private const string YouTubeUploadFeatureId = "yt_upload";
+        private const string YouTubeStrollFeatureId = "yt_stroll";
+        private const string YouTubeVisitFeatureId = "yt_visit";
+        private const string YouTubeUnsubFeatureId = "yt_unsub";
         private const string TextToSpeechFeatureId = "util_tts";
 
         private readonly StorageService _storage = new();
         private readonly FacebookPlaywrightService _fbService = new();
+        private readonly YouTubePlaywrightService _ytService = new();
         private readonly FeatureHubView _featureHubView = new();
         private readonly List<FeatureItem> _features = new();
 
@@ -31,6 +36,10 @@ namespace FbAutoPoster
         private readonly FeatureItem _unfollowFeature;
         private readonly FeatureItem _leaveGroupsFeature;
         private readonly FeatureItem _visitFriendsFeature;
+        private readonly FeatureItem _ytUploadFeature;
+        private readonly FeatureItem _ytStrollFeature;
+        private readonly FeatureItem _ytVisitFeature;
+        private readonly FeatureItem _ytUnsubFeature;
         private readonly FeatureItem _ttsFeature;
 
         private AutoPosterView? _autoPosterView;
@@ -38,6 +47,10 @@ namespace FbAutoPoster
         private UnfollowView? _unfollowView;
         private LeaveGroupsView? _leaveGroupsView;
         private VisitFriendsView? _visitFriendsView;
+        private YouTubeUploadView? _ytUploadView;
+        private YouTubeStrollView? _ytStrollView;
+        private YouTubeVisitView? _ytVisitView;
+        private YouTubeUnsubscribeView? _ytUnsubView;
         private TextToSpeechView? _ttsView;
 
         private FeaturePlatform _activeDetailPlatform = FeaturePlatform.Facebook;
@@ -171,24 +184,82 @@ namespace FbAutoPoster
             });
 
             // ====== NHÓM TÍNH NĂNG YOUTUBE ======
-            _features.Add(new FeatureItem
+            _ytUploadFeature = new FeatureItem
             {
-                Id = "youtube_upcoming",
+                Id = YouTubeUploadFeatureId,
                 Platform = FeaturePlatform.YouTube,
                 Category = "YouTube",
-                Name = "Auto YouTube",
-                Subtitle = "Đăng video / Shorts & quản lý kênh YouTube",
-                Description = "Khu vực dành sẵn cho nhóm tính năng YouTube (tự động tải lên Video/Shorts, điền mô tả/hashtag, tương tác kênh...).",
-                IconGlyph = "▶️",
+                Name = "Auto Upload YouTube",
+                Subtitle = "Đăng Video & Shorts tự động lên YouTube Studio",
+                Description = "Chọn hàng loạt video/Shorts, điền tiêu đề, mô tả, hashtag (#shorts), thumbnail, chế độ hiển thị và tự động xuất bản tuần tự (hỗ trợ Dry Run).",
+                IconGlyph = "🎬",
                 AccentColor = "#DC2626",
                 AccentLightColor = "#FEF2F2",
-                StatusText = "Sắp ra mắt",
-                StatusBackground = "#F3F4F6",
-                StatusForeground = "#6B7280",
-                SummaryInfo = "Sẵn sàng tích hợp các module YouTube mới",
-                IsAvailable = false,
-                IsEnabled = false
-            });
+                StatusText = "Sẵn sàng",
+                StatusBackground = "#ECFDF5",
+                StatusForeground = "#047857",
+                IsAvailable = true,
+                IsEnabled = true
+            };
+
+            _ytStrollFeature = new FeatureItem
+            {
+                Id = YouTubeStrollFeatureId,
+                Platform = FeaturePlatform.YouTube,
+                Category = "YouTube",
+                Name = "Đi dạo YouTube",
+                Subtitle = "Xem thật • Like • Sub • Random Comment",
+                Description = "Đi dạo theo từ khóa, link kênh/video, tab Shorts hoặc Trang chủ; xem thật 20–45s rồi Like, Subscribe, Random Comment và Like bình luận đang hiển thị.",
+                IconGlyph = "🚶",
+                AccentColor = "#059669",
+                AccentLightColor = "#ECFDF5",
+                StatusText = "Sẵn sàng",
+                StatusBackground = "#ECFDF5",
+                StatusForeground = "#047857",
+                IsAvailable = true,
+                IsEnabled = true
+            };
+
+            _ytVisitFeature = new FeatureItem
+            {
+                Id = YouTubeVisitFeatureId,
+                Platform = FeaturePlatform.YouTube,
+                Category = "YouTube",
+                Name = "Ghé thăm & Like kênh",
+                Subtitle = "Ghé video mới của kênh đã đăng ký / tương tác",
+                Description = "Quét danh sách kênh đã đăng ký & thông báo tương tác gần đây, ghé vào các video mới nhất để xem tự nhiên và bấm Like.",
+                IconGlyph = "👋",
+                AccentColor = "#7C3AED",
+                AccentLightColor = "#F5F3FF",
+                StatusText = "Sẵn sàng",
+                StatusBackground = "#ECFDF5",
+                StatusForeground = "#047857",
+                IsAvailable = true,
+                IsEnabled = true
+            };
+
+            _ytUnsubFeature = new FeatureItem
+            {
+                Id = YouTubeUnsubFeatureId,
+                Platform = FeaturePlatform.YouTube,
+                Category = "YouTube",
+                Name = "Hủy đăng ký hàng loạt",
+                Subtitle = "Lọc & Unsubscribe kênh theo từ khóa + ngoại lệ",
+                Description = "Lọc danh sách kênh đã đăng ký theo nhiều từ khóa, bảo vệ bằng danh sách ngoại lệ (Whitelist) và tự động hủy đăng ký tuần tự.",
+                IconGlyph = "🚫",
+                AccentColor = "#EA580C",
+                AccentLightColor = "#FFF7ED",
+                StatusText = "Sẵn sàng",
+                StatusBackground = "#ECFDF5",
+                StatusForeground = "#047857",
+                IsAvailable = true,
+                IsEnabled = true
+            };
+
+            _features.Add(_ytUploadFeature);
+            _features.Add(_ytStrollFeature);
+            _features.Add(_ytVisitFeature);
+            _features.Add(_ytUnsubFeature);
 
             // ====== DANH MỤC TIỆN ÍCH ======
             _ttsFeature = new FeatureItem
@@ -248,6 +319,13 @@ namespace FbAutoPoster
                 ? workspace.FacebookAccountName
                 : (workspace.Identities.FirstOrDefault()?.Name ?? string.Empty);
 
+            var ytWorkspace = _storage.LoadYouTubeWorkspace();
+            bool hasYtProfile = _ytService.HasSavedYouTubeProfile();
+            _ytAuth.IsLoggedIn = hasYtProfile && (ytWorkspace.IsYouTubeLoggedIn || ytWorkspace.Channels.Count > 1 || ytWorkspace.GetTotalUniqueSubscriptionCount() > 0);
+            _ytAuth.AccountName = !string.IsNullOrWhiteSpace(ytWorkspace.YouTubeAccountName)
+                ? ytWorkspace.YouTubeAccountName
+                : (ytWorkspace.Channels.FirstOrDefault()?.Name ?? string.Empty);
+
             SyncAuthUIEverywhere();
         }
 
@@ -282,6 +360,7 @@ namespace FbAutoPoster
             }
 
             BtnDetailLogin.Content = activeAuth.IsLoggedIn ? "Đăng nhập lại" : "Đăng nhập";
+            BtnDetailSyncGroups.Content = _activeDetailPlatform == FeaturePlatform.YouTube ? "Đồng bộ kênh" : "Đồng bộ nhóm";
             BtnDetailLogin.IsEnabled = !anyBusy;
             BtnDetailLogout.IsEnabled = !anyBusy && activeAuth.IsLoggedIn;
             BtnDetailSyncGroups.IsEnabled = !anyBusy;
@@ -298,8 +377,26 @@ namespace FbAutoPoster
             return null;
         }
 
+        private YouTubeChannelIdentity? GetActiveDetailSelectedYouTubeChannel()
+        {
+            if (MainContentHost.Content is YouTubeUploadView u) return u.GetSelectedChannel();
+            if (MainContentHost.Content is YouTubeStrollView s) return s.GetSelectedChannel();
+            if (MainContentHost.Content is YouTubeVisitView v) return v.GetSelectedChannel();
+            if (MainContentHost.Content is YouTubeUnsubscribeView un) return un.GetSelectedChannel();
+            return null;
+        }
+
         private void UpdateDetailSyncButtonTooltip()
         {
+            if (_activeDetailPlatform == FeaturePlatform.YouTube)
+            {
+                var ch = GetActiveDetailSelectedYouTubeChannel();
+                BtnDetailSyncGroups.ToolTip = ch != null
+                    ? $"Đồng bộ kênh đã đăng ký cho: {ch.DisplayName}"
+                    : "Đồng bộ danh sách kênh theo kênh YouTube đang chọn";
+                return;
+            }
+
             var selected = GetActiveDetailSelectedIdentity();
             BtnDetailSyncGroups.ToolTip = selected != null
                 ? $"Đồng bộ nhóm cho tư cách đang chọn: {selected.DisplayName}"
@@ -308,10 +405,22 @@ namespace FbAutoPoster
 
         private void BtnDetailLogin_Click(object sender, RoutedEventArgs e) => HandlePlatformLogin(_activeDetailPlatform);
         private void BtnDetailLogout_Click(object sender, RoutedEventArgs e) => HandlePlatformLogout(_activeDetailPlatform);
-        private void BtnDetailSyncGroups_Click(object sender, RoutedEventArgs e) => HandlePlatformSync(_activeDetailPlatform, GetActiveDetailSelectedIdentity());
+        private void BtnDetailSyncGroups_Click(object sender, RoutedEventArgs e)
+        {
+            if (_activeDetailPlatform == FeaturePlatform.YouTube)
+                HandleYouTubeSync(GetActiveDetailSelectedYouTubeChannel());
+            else
+                HandlePlatformSync(_activeDetailPlatform, GetActiveDetailSelectedIdentity());
+        }
 
         private async void HandlePlatformLogin(FeaturePlatform platform)
         {
+            if (platform == FeaturePlatform.YouTube)
+            {
+                await HandleYouTubeLoginAsync();
+                return;
+            }
+
             if (platform != FeaturePlatform.Facebook)
             {
                 MessageBox.Show(
@@ -357,8 +466,82 @@ namespace FbAutoPoster
             }
         }
 
+        private async System.Threading.Tasks.Task HandleYouTubeLoginAsync()
+        {
+            if (IsAnyTaskRunning()) return;
+            var ytWs = _storage.LoadYouTubeWorkspace();
+            string channel = string.IsNullOrWhiteSpace(ytWs.PreferredBrowserChannel) ? "chrome" : ytWs.PreferredBrowserChannel;
+
+            SetMenuBusyState(true, "Đang mở trình duyệt sạch để đăng nhập YouTube...");
+            _menuCts = new CancellationTokenSource();
+            try
+            {
+                bool loggedIn = await _ytService.OpenForManualLoginAsync(channel, LogFromTopBar, _menuCts.Token);
+                _ytAuth.IsLoggedIn = loggedIn;
+
+                var latest = _storage.LoadYouTubeWorkspace();
+                latest.IsYouTubeLoggedIn = loggedIn;
+                _storage.SaveYouTubeWorkspace(latest);
+
+                LogFromTopBar(loggedIn
+                    ? "Trạng thái YouTube: Đã đăng nhập (hãy bấm 'Đồng bộ kênh' để nạp danh sách kênh)."
+                    : "Chưa phát hiện phiên đăng nhập YouTube mới.");
+            }
+            catch (OperationCanceledException)
+            {
+                LogFromTopBar("Đã hủy đăng nhập YouTube.");
+            }
+            catch (Exception ex)
+            {
+                LogFromTopBar($"LỖI đăng nhập YouTube: {ex.Message}");
+                MessageBox.Show(ex.Message, "Lỗi đăng nhập YouTube", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            finally
+            {
+                SetMenuBusyState(false, string.Empty);
+            }
+        }
+
         private void HandlePlatformLogout(FeaturePlatform platform)
         {
+            if (platform == FeaturePlatform.YouTube)
+            {
+                if (IsAnyTaskRunning())
+                {
+                    MessageBox.Show("Đang có tác vụ chạy, vui lòng dừng tác vụ trước khi đăng xuất.", "Đang bận",
+                        MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+
+                var ytConfirm = MessageBox.Show(
+                    "Bạn có chắc muốn đăng xuất YouTube?\nPhiên đăng nhập lưu cục bộ trong thư mục yt_profile sẽ bị xóa (không ảnh hưởng Facebook).",
+                    "Xác nhận đăng xuất YouTube",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Question);
+                if (ytConfirm != MessageBoxResult.Yes) return;
+
+                try
+                {
+                    _ytService.LogoutYouTube(LogFromTopBar);
+                    _ytAuth.IsLoggedIn = false;
+                    _ytAuth.AccountName = string.Empty;
+
+                    var ytWs = _storage.LoadYouTubeWorkspace();
+                    ytWs.IsYouTubeLoggedIn = false;
+                    ytWs.YouTubeAccountName = string.Empty;
+                    _storage.SaveYouTubeWorkspace(ytWs);
+
+                    SyncAuthUIEverywhere();
+                    MessageBox.Show("Đã đăng xuất YouTube thành công.", "Đăng xuất YouTube", MessageBoxButton.OK, MessageBoxImage.Information);
+                }
+                catch (Exception ex)
+                {
+                    LogFromTopBar($"LỖI đăng xuất YouTube: {ex.Message}");
+                    MessageBox.Show(ex.Message, "Lỗi đăng xuất YouTube", MessageBoxButton.OK, MessageBoxImage.Error);
+                }
+                return;
+            }
+
             if (platform != FeaturePlatform.Facebook) return;
             if (IsAnyTaskRunning())
             {
@@ -395,8 +578,103 @@ namespace FbAutoPoster
             }
         }
 
+        private async void HandleYouTubeSync(YouTubeChannelIdentity? targetChannel = null)
+        {
+            if (IsAnyTaskRunning()) return;
+            var ytWs = _storage.LoadYouTubeWorkspace();
+            string browser = string.IsNullOrWhiteSpace(ytWs.PreferredBrowserChannel) ? "chrome" : ytWs.PreferredBrowserChannel;
+
+            bool single = targetChannel != null;
+            SetMenuBusyState(true, single
+                ? $"Đang đồng bộ kênh đăng ký cho {targetChannel!.DisplayName}..."
+                : "Đang đồng bộ tất cả kênh YouTube và danh sách đăng ký...");
+            _menuCts = new CancellationTokenSource();
+            try
+            {
+                if (single)
+                {
+                    var (subs, resolvedName, resolvedHandle) = await _ytService.SyncSubscriptionsForChannelAsync(
+                        targetChannel!, browser, LogFromTopBar, _menuCts.Token);
+
+                    var latest = _storage.LoadYouTubeWorkspace();
+                    latest.SetSubscriptionsForChannel(targetChannel!.Id, subs);
+                    latest.IsYouTubeLoggedIn = true;
+
+                    var chInWs = latest.Channels.FirstOrDefault(x => x.Id == targetChannel.Id);
+                    if (chInWs != null && !string.IsNullOrWhiteSpace(resolvedName))
+                    {
+                        chInWs.Name = resolvedName;
+                        if (!string.IsNullOrWhiteSpace(resolvedHandle)) chInWs.Handle = resolvedHandle;
+                        if (chInWs.IsPrimary) latest.YouTubeAccountName = resolvedName;
+                    }
+
+                    _storage.SaveYouTubeWorkspace(latest);
+                    _ytAuth.IsLoggedIn = true;
+                    if (!string.IsNullOrWhiteSpace(latest.YouTubeAccountName))
+                        _ytAuth.AccountName = latest.YouTubeAccountName;
+
+                    ReloadAllYouTubeViews();
+                    RefreshFeatureSummaries();
+                    LogFromTopBar($"Đã đồng bộ {subs.Count} kênh đăng ký cho '{targetChannel.DisplayName}'.");
+                }
+                else
+                {
+                    var sync = await _ytService.SyncChannelsAndSubscriptionsAsync(browser, LogFromTopBar, _menuCts.Token, ytWs.Channels);
+                    var latest = _storage.LoadYouTubeWorkspace();
+                    if (sync.Channels.Count > 0) latest.Channels = sync.Channels;
+                    foreach (var kv in sync.SubscriptionsByChannel)
+                        latest.SetSubscriptionsForChannel(kv.Key, kv.Value);
+
+                    latest.IsYouTubeLoggedIn = true;
+                    latest.YouTubeAccountName = latest.Channels.FirstOrDefault()?.Name ?? latest.YouTubeAccountName;
+                    _storage.SaveYouTubeWorkspace(latest);
+
+                    _ytAuth.IsLoggedIn = true;
+                    _ytAuth.AccountName = latest.YouTubeAccountName;
+
+                    ReloadAllYouTubeViews();
+                    RefreshFeatureSummaries();
+                    LogFromTopBar($"Đã đồng bộ {latest.Channels.Count} kênh YouTube ({latest.GetTotalUniqueSubscriptionCount()} kênh đang đăng ký).");
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                LogFromTopBar("Đã hủy đồng bộ YouTube.");
+            }
+            catch (Exception ex)
+            {
+                if (ex.Message.Contains("chưa đăng nhập", StringComparison.OrdinalIgnoreCase))
+                {
+                    _ytAuth.IsLoggedIn = false;
+                    var latest = _storage.LoadYouTubeWorkspace();
+                    latest.IsYouTubeLoggedIn = false;
+                    _storage.SaveYouTubeWorkspace(latest);
+                }
+                LogFromTopBar($"LỖI đồng bộ YouTube: {ex.Message}");
+                MessageBox.Show(ex.Message, "Lỗi đồng bộ YouTube", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            finally
+            {
+                SetMenuBusyState(false, string.Empty);
+            }
+        }
+
+        private void ReloadAllYouTubeViews()
+        {
+            _ytUploadView?.ReloadWorkspaceData();
+            _ytStrollView?.ReloadWorkspaceData();
+            _ytVisitView?.ReloadWorkspaceData();
+            _ytUnsubView?.ReloadWorkspaceData();
+        }
+
         private async void HandlePlatformSync(FeaturePlatform platform, PostingIdentity? targetIdentity = null)
         {
+            if (platform == FeaturePlatform.YouTube)
+            {
+                HandleYouTubeSync(null);
+                return;
+            }
+
             if (platform != FeaturePlatform.Facebook)
             {
                 MessageBox.Show(
@@ -564,6 +842,14 @@ namespace FbAutoPoster
                     lg.AppendExternalLog(message);
                 else if (MainContentHost.Content is VisitFriendsView vf)
                     vf.AppendExternalLog(message);
+                else if (MainContentHost.Content is YouTubeUploadView ytu)
+                    ytu.AppendExternalLog(message);
+                else if (MainContentHost.Content is YouTubeStrollView yts)
+                    yts.AppendExternalLog(message);
+                else if (MainContentHost.Content is YouTubeVisitView ytv)
+                    ytv.AppendExternalLog(message);
+                else if (MainContentHost.Content is YouTubeUnsubscribeView ytun)
+                    ytun.AppendExternalLog(message);
             });
         }
 
@@ -666,6 +952,57 @@ namespace FbAutoPoster
                 string modeLabel = ttsCfg.Engine == "sapi" ? "Windows Offline (WAV)" : $"Online ({ttsCfg.SelectedVoiceId}, MP3)";
                 _ttsFeature.SummaryInfo = $"Chế độ: {modeLabel}  •  Tốc độ {ttsCfg.Speed:0.0}x";
             }
+
+            var ytWs = _storage.LoadYouTubeWorkspace();
+            int ytTotalSubs = ytWs.GetTotalUniqueSubscriptionCount();
+
+            if (_ytUploadView != null)
+            {
+                var st = _ytUploadView.GetSummaryStats();
+                _ytUploadFeature.SummaryInfo = $"{st.SelectedCount}/{st.TotalCount} video sẵn sàng  •  {ytWs.Channels.Count} kênh YouTube";
+            }
+            else
+            {
+                var upCfg = _storage.LoadYouTubeUploadConfig();
+                _ytUploadFeature.SummaryInfo = $"{upCfg.Videos.Count} video đã chọn  •  {(upCfg.IsShorts ? "Shorts" : "Video")} • {ytWs.Channels.Count} kênh";
+            }
+
+            if (_ytStrollView != null && _ytStrollView.LastWatchedCount > 0)
+            {
+                _ytStrollFeature.SummaryInfo = $"Phiên gần nhất: xem {_ytStrollView.LastWatchedCount} video • {_ytStrollView.LastLikeCount} Like";
+            }
+            else
+            {
+                var stCfg = _storage.LoadYouTubeStrollConfig();
+                _ytStrollFeature.SummaryInfo = $"Xem {stCfg.MinWatchSeconds}–{stCfg.MaxWatchSeconds}s/video  •  Random Comment {stCfg.CommentEveryMinVideos}–{stCfg.CommentEveryMaxVideos} vid/lần";
+            }
+
+            if (_ytVisitView != null)
+            {
+                var st = _ytVisitView.GetSummaryStats();
+                _ytVisitFeature.SummaryInfo = _ytVisitView.LastVisitedCount > 0
+                    ? $"Đã ghé {_ytVisitView.LastVisitedCount} kênh  •  {_ytVisitView.LastTotalLikes} lượt Like"
+                    : $"Đã chọn {st.SelectedCount}/{st.TotalCount} kênh để ghé thăm & Like";
+            }
+            else
+            {
+                var vCfg = _storage.LoadYouTubeVisitConfig();
+                _ytVisitFeature.SummaryInfo = vCfg.Targets.Count > 0
+                    ? $"Đã lưu {vCfg.Targets.Count} kênh  •  Like {vCfg.LikesPerChannel} video mới/kênh"
+                    : $"Quét kênh đăng ký & thông báo  •  Like {vCfg.LikesPerChannel} video/kênh";
+            }
+
+            if (_ytUnsubView != null)
+            {
+                var st = _ytUnsubView.GetSummaryStats();
+                _ytUnsubFeature.SummaryInfo = _ytUnsubView.LastUnsubscribedCount > 0
+                    ? $"Còn {st.TotalCount} kênh  •  Đã hủy {_ytUnsubView.LastUnsubscribedCount} kênh"
+                    : $"Đã chọn hủy {st.SelectedCount}/{st.TotalCount} kênh";
+            }
+            else
+            {
+                _ytUnsubFeature.SummaryInfo = $"Hiện có {ytTotalSubs} kênh đã đăng ký theo {ytWs.Channels.Count} kênh YouTube";
+            }
         }
 
         private void OnFeatureSelected(FeatureItem feature)
@@ -680,6 +1017,14 @@ namespace FbAutoPoster
                 OpenUnfollow();
             else if (feature.Id == LeaveGroupsFeatureId)
                 OpenLeaveGroups();
+            else if (feature.Id == YouTubeUploadFeatureId)
+                OpenYouTubeUpload();
+            else if (feature.Id == YouTubeStrollFeatureId)
+                OpenYouTubeStroll();
+            else if (feature.Id == YouTubeVisitFeatureId)
+                OpenYouTubeVisit();
+            else if (feature.Id == YouTubeUnsubFeatureId)
+                OpenYouTubeUnsubscribe();
             else if (feature.Id == TextToSpeechFeatureId)
                 OpenTextToSpeech();
         }
@@ -766,6 +1111,62 @@ namespace FbAutoPoster
             ActivateFeatureDetailChrome(FeaturePlatform.Facebook, _visitFriendsFeature.Name);
         }
 
+        private void OpenYouTubeUpload()
+        {
+            if (_ytUploadView == null)
+            {
+                _ytUploadView = new YouTubeUploadView();
+                _ytUploadView.BusyStateChanged += _ => UpdateRunningIndicators();
+                _ytUploadView.SelectedChannelChanged += _ => UpdateDetailSyncButtonTooltip();
+                _ytUploadView.ProgressChanged += _ => UpdateRunningIndicators();
+            }
+
+            MainContentHost.Content = _ytUploadView;
+            ActivateFeatureDetailChrome(FeaturePlatform.YouTube, _ytUploadFeature.Name);
+        }
+
+        private void OpenYouTubeStroll()
+        {
+            if (_ytStrollView == null)
+            {
+                _ytStrollView = new YouTubeStrollView();
+                _ytStrollView.BusyStateChanged += _ => UpdateRunningIndicators();
+                _ytStrollView.SelectedChannelChanged += _ => UpdateDetailSyncButtonTooltip();
+                _ytStrollView.ProgressChanged += _ => UpdateRunningIndicators();
+            }
+
+            MainContentHost.Content = _ytStrollView;
+            ActivateFeatureDetailChrome(FeaturePlatform.YouTube, _ytStrollFeature.Name);
+        }
+
+        private void OpenYouTubeVisit()
+        {
+            if (_ytVisitView == null)
+            {
+                _ytVisitView = new YouTubeVisitView();
+                _ytVisitView.BusyStateChanged += _ => UpdateRunningIndicators();
+                _ytVisitView.SelectedChannelChanged += _ => UpdateDetailSyncButtonTooltip();
+                _ytVisitView.ProgressChanged += _ => UpdateRunningIndicators();
+            }
+
+            MainContentHost.Content = _ytVisitView;
+            ActivateFeatureDetailChrome(FeaturePlatform.YouTube, _ytVisitFeature.Name);
+        }
+
+        private void OpenYouTubeUnsubscribe()
+        {
+            if (_ytUnsubView == null)
+            {
+                _ytUnsubView = new YouTubeUnsubscribeView();
+                _ytUnsubView.BusyStateChanged += _ => UpdateRunningIndicators();
+                _ytUnsubView.SelectedChannelChanged += _ => UpdateDetailSyncButtonTooltip();
+                _ytUnsubView.ProgressChanged += _ => UpdateRunningIndicators();
+            }
+
+            MainContentHost.Content = _ytUnsubView;
+            ActivateFeatureDetailChrome(FeaturePlatform.YouTube, _ytUnsubFeature.Name);
+        }
+
         private void OpenTextToSpeech()
         {
             if (_ttsView == null)
@@ -785,6 +1186,10 @@ namespace FbAutoPoster
                || (_visitFriendsView?.IsBusy == true)
                || (_unfollowView?.IsBusy == true)
                || (_leaveGroupsView?.IsBusy == true)
+               || (_ytUploadView?.IsBusy == true)
+               || (_ytStrollView?.IsBusy == true)
+               || (_ytVisitView?.IsBusy == true)
+               || (_ytUnsubView?.IsBusy == true)
                || (_ttsView?.IsBusy == true);
 
         private void UpdateRunningIndicators()
@@ -796,6 +1201,10 @@ namespace FbAutoPoster
                 bool visitFriendsBusy = _visitFriendsView?.IsBusy == true;
                 bool unfollowBusy = _unfollowView?.IsBusy == true;
                 bool leaveGroupsBusy = _leaveGroupsView?.IsBusy == true;
+                bool ytUploadBusy = _ytUploadView?.IsBusy == true;
+                bool ytStrollBusy = _ytStrollView?.IsBusy == true;
+                bool ytVisitBusy = _ytVisitView?.IsBusy == true;
+                bool ytUnsubBusy = _ytUnsubView?.IsBusy == true;
                 bool ttsBusy = _ttsView?.IsBusy == true;
 
                 UpdateFeatureCardStatus(_autoPosterFeature, autoPosterBusy, _autoPosterView?.IsPaused == true, _autoPosterView?.CurrentProgress);
@@ -803,6 +1212,10 @@ namespace FbAutoPoster
                 UpdateFeatureCardStatus(_visitFriendsFeature, visitFriendsBusy, _visitFriendsView?.IsPaused == true, _visitFriendsView?.CurrentProgress);
                 UpdateFeatureCardStatus(_unfollowFeature, unfollowBusy, _unfollowView?.IsPaused == true, _unfollowView?.CurrentProgress);
                 UpdateFeatureCardStatus(_leaveGroupsFeature, leaveGroupsBusy, _leaveGroupsView?.IsPaused == true, _leaveGroupsView?.CurrentProgress);
+                UpdateFeatureCardStatus(_ytUploadFeature, ytUploadBusy, _ytUploadView?.IsPaused == true, _ytUploadView?.CurrentProgress);
+                UpdateFeatureCardStatus(_ytStrollFeature, ytStrollBusy, _ytStrollView?.IsPaused == true, _ytStrollView?.CurrentProgress);
+                UpdateFeatureCardStatus(_ytVisitFeature, ytVisitBusy, _ytVisitView?.IsPaused == true, _ytVisitView?.CurrentProgress);
+                UpdateFeatureCardStatus(_ytUnsubFeature, ytUnsubBusy, _ytUnsubView?.IsPaused == true, _ytUnsubView?.CurrentProgress);
                 UpdateFeatureCardStatus(_ttsFeature, ttsBusy, false, null);
 
                 string FormatTaskTag(string name, bool isPaused, TaskProgressSnapshot? snap)
@@ -816,10 +1229,14 @@ namespace FbAutoPoster
                 var runningNames = new List<string>();
                 if (_isMenuBusy) runningNames.Add("Tài khoản/Đồng bộ");
                 if (autoPosterBusy) runningNames.Add(FormatTaskTag("Auto Poster", _autoPosterView?.IsPaused == true, _autoPosterView?.CurrentProgress));
-                if (strollBusy) runningNames.Add(FormatTaskTag("Đi dạo", _strollView?.IsPaused == true, _strollView?.CurrentProgress));
-                if (visitFriendsBusy) runningNames.Add(FormatTaskTag("Ghé thăm & Like", _visitFriendsView?.IsPaused == true, _visitFriendsView?.CurrentProgress));
-                if (unfollowBusy) runningNames.Add(FormatTaskTag("Unfollow", _unfollowView?.IsPaused == true, _unfollowView?.CurrentProgress));
-                if (leaveGroupsBusy) runningNames.Add(FormatTaskTag("Rời nhóm", _leaveGroupsView?.IsPaused == true, _leaveGroupsView?.CurrentProgress));
+                if (strollBusy) runningNames.Add(FormatTaskTag("Đi dạo FB", _strollView?.IsPaused == true, _strollView?.CurrentProgress));
+                if (visitFriendsBusy) runningNames.Add(FormatTaskTag("Ghé thăm FB", _visitFriendsView?.IsPaused == true, _visitFriendsView?.CurrentProgress));
+                if (unfollowBusy) runningNames.Add(FormatTaskTag("Unfollow FB", _unfollowView?.IsPaused == true, _unfollowView?.CurrentProgress));
+                if (leaveGroupsBusy) runningNames.Add(FormatTaskTag("Rời nhóm FB", _leaveGroupsView?.IsPaused == true, _leaveGroupsView?.CurrentProgress));
+                if (ytUploadBusy) runningNames.Add(FormatTaskTag("Upload YT", _ytUploadView?.IsPaused == true, _ytUploadView?.CurrentProgress));
+                if (ytStrollBusy) runningNames.Add(FormatTaskTag("Đi dạo YT", _ytStrollView?.IsPaused == true, _ytStrollView?.CurrentProgress));
+                if (ytVisitBusy) runningNames.Add(FormatTaskTag("Ghé thăm YT", _ytVisitView?.IsPaused == true, _ytVisitView?.CurrentProgress));
+                if (ytUnsubBusy) runningNames.Add(FormatTaskTag("Hủy sub YT", _ytUnsubView?.IsPaused == true, _ytUnsubView?.CurrentProgress));
                 if (ttsBusy) runningNames.Add("Text to Speech");
 
                 if (runningNames.Count > 0)
@@ -828,7 +1245,11 @@ namespace FbAutoPoster
                                      || (_strollView?.IsPaused == true)
                                      || (_visitFriendsView?.IsPaused == true)
                                      || (_unfollowView?.IsPaused == true)
-                                     || (_leaveGroupsView?.IsPaused == true);
+                                     || (_leaveGroupsView?.IsPaused == true)
+                                     || (_ytUploadView?.IsPaused == true)
+                                     || (_ytStrollView?.IsPaused == true)
+                                     || (_ytVisitView?.IsPaused == true)
+                                     || (_ytUnsubView?.IsPaused == true);
                     TxtRunningStatus.Text = $"{(anyPaused ? "⏸" : "●")} {string.Join(" & ", runningNames)}";
                     BadgeRunningStatus.Visibility = Visibility.Visible;
                 }
@@ -891,6 +1312,10 @@ namespace FbAutoPoster
                 _visitFriendsView?.CancelRunningOperation();
                 _unfollowView?.CancelRunningOperation();
                 _leaveGroupsView?.CancelRunningOperation();
+                _ytUploadView?.CancelRunningOperation();
+                _ytStrollView?.CancelRunningOperation();
+                _ytVisitView?.CancelRunningOperation();
+                _ytUnsubView?.CancelRunningOperation();
                 _ttsView?.CancelRunningOperation();
             }
             else

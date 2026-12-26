@@ -16,6 +16,11 @@ namespace FbAutoPoster.Services
         private readonly string _leaveGroupConfigPath;
         private readonly string _visitFriendsConfigPath;
         private readonly string _ttsConfigPath;
+        private readonly string _ytWorkspacePath;
+        private readonly string _ytUploadConfigPath;
+        private readonly string _ytStrollConfigPath;
+        private readonly string _ytVisitConfigPath;
+        private readonly string _ytUnsubscribeConfigPath;
 
         private static readonly JsonSerializerOptions JsonOptions = new()
         {
@@ -34,6 +39,11 @@ namespace FbAutoPoster.Services
             _leaveGroupConfigPath = Path.Combine(_dataDir, "leave_group_config.json");
             _visitFriendsConfigPath = Path.Combine(_dataDir, "visit_friends_config.json");
             _ttsConfigPath = Path.Combine(_dataDir, "tts_config.json");
+            _ytWorkspacePath = Path.Combine(_dataDir, "yt_workspace.json");
+            _ytUploadConfigPath = Path.Combine(_dataDir, "yt_upload_config.json");
+            _ytStrollConfigPath = Path.Combine(_dataDir, "yt_stroll_config.json");
+            _ytVisitConfigPath = Path.Combine(_dataDir, "yt_visit_config.json");
+            _ytUnsubscribeConfigPath = Path.Combine(_dataDir, "yt_unsubscribe_config.json");
         }
 
         public List<PostTemplate> LoadTemplates()
@@ -204,6 +214,107 @@ namespace FbAutoPoster.Services
             string json = JsonSerializer.Serialize(config, JsonOptions);
             File.WriteAllText(_ttsConfigPath, json);
         }
+
+        // ====== YOUTUBE STORAGE ======
+        public YouTubeWorkspaceData LoadYouTubeWorkspace()
+        {
+            if (!File.Exists(_ytWorkspacePath))
+                return CreateDefaultYouTubeWorkspace();
+
+            try
+            {
+                string json = File.ReadAllText(_ytWorkspacePath);
+                var data = JsonSerializer.Deserialize<YouTubeWorkspaceData>(json, JsonOptions) ?? CreateDefaultYouTubeWorkspace();
+                data.Channels ??= new List<YouTubeChannelIdentity>();
+                data.SubscriptionsByChannel ??= new Dictionary<string, List<YouTubeSubscriptionItem>>();
+                if (data.Channels.Count == 0)
+                {
+                    data.Channels.Add(new YouTubeChannelIdentity
+                    {
+                        Id = "yt_primary",
+                        Name = "Kênh YouTube chính",
+                        IsPrimary = true
+                    });
+                }
+                return data;
+            }
+            catch
+            {
+                return CreateDefaultYouTubeWorkspace();
+            }
+        }
+
+        public void SaveYouTubeWorkspace(YouTubeWorkspaceData data)
+        {
+            string json = JsonSerializer.Serialize(data, JsonOptions);
+            File.WriteAllText(_ytWorkspacePath, json);
+        }
+
+        public YouTubeUploadConfig LoadYouTubeUploadConfig()
+        {
+            if (!File.Exists(_ytUploadConfigPath)) return new YouTubeUploadConfig();
+            try
+            {
+                return JsonSerializer.Deserialize<YouTubeUploadConfig>(File.ReadAllText(_ytUploadConfigPath), JsonOptions) ?? new YouTubeUploadConfig();
+            }
+            catch { return new YouTubeUploadConfig(); }
+        }
+
+        public void SaveYouTubeUploadConfig(YouTubeUploadConfig config)
+            => File.WriteAllText(_ytUploadConfigPath, JsonSerializer.Serialize(config, JsonOptions));
+
+        public YouTubeStrollConfig LoadYouTubeStrollConfig()
+        {
+            if (!File.Exists(_ytStrollConfigPath)) return new YouTubeStrollConfig();
+            try
+            {
+                return JsonSerializer.Deserialize<YouTubeStrollConfig>(File.ReadAllText(_ytStrollConfigPath), JsonOptions) ?? new YouTubeStrollConfig();
+            }
+            catch { return new YouTubeStrollConfig(); }
+        }
+
+        public void SaveYouTubeStrollConfig(YouTubeStrollConfig config)
+            => File.WriteAllText(_ytStrollConfigPath, JsonSerializer.Serialize(config, JsonOptions));
+
+        public YouTubeVisitConfig LoadYouTubeVisitConfig()
+        {
+            if (!File.Exists(_ytVisitConfigPath)) return new YouTubeVisitConfig();
+            try
+            {
+                return JsonSerializer.Deserialize<YouTubeVisitConfig>(File.ReadAllText(_ytVisitConfigPath), JsonOptions) ?? new YouTubeVisitConfig();
+            }
+            catch { return new YouTubeVisitConfig(); }
+        }
+
+        public void SaveYouTubeVisitConfig(YouTubeVisitConfig config)
+            => File.WriteAllText(_ytVisitConfigPath, JsonSerializer.Serialize(config, JsonOptions));
+
+        public YouTubeUnsubscribeConfig LoadYouTubeUnsubscribeConfig()
+        {
+            if (!File.Exists(_ytUnsubscribeConfigPath)) return new YouTubeUnsubscribeConfig();
+            try
+            {
+                return JsonSerializer.Deserialize<YouTubeUnsubscribeConfig>(File.ReadAllText(_ytUnsubscribeConfigPath), JsonOptions) ?? new YouTubeUnsubscribeConfig();
+            }
+            catch { return new YouTubeUnsubscribeConfig(); }
+        }
+
+        public void SaveYouTubeUnsubscribeConfig(YouTubeUnsubscribeConfig config)
+            => File.WriteAllText(_ytUnsubscribeConfigPath, JsonSerializer.Serialize(config, JsonOptions));
+
+        private static YouTubeWorkspaceData CreateDefaultYouTubeWorkspace() => new()
+        {
+            Channels = new List<YouTubeChannelIdentity>
+            {
+                new()
+                {
+                    Id = "yt_primary",
+                    Name = "Kênh YouTube chính",
+                    ChannelUrl = "https://www.youtube.com/",
+                    IsPrimary = true
+                }
+            }
+        };
 
         private static AccountWorkspaceData CreateSampleWorkspace()
         {

@@ -1,0 +1,176 @@
+<UserControl x:Class="FbAutoPoster.Views.YouTubeStrollView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ctrl="clr-namespace:FbAutoPoster.Controls"
+             Background="#F3F4F6">
+
+    <Grid Margin="8">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="74"/>
+        </Grid.RowDefinitions>
+
+        <Grid Grid.Row="0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="320"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- CỘT TRÁI: NGUỒN ĐI DẠO & MẪU COMMENT -->
+            <Border Grid.Column="0" Background="White" BorderBrush="#E5E7EB" BorderThickness="1" CornerRadius="8" Padding="8" Margin="0,0,8,0">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="125"/>
+                    </Grid.RowDefinitions>
+
+                    <!-- Chế độ nguồn đi dạo -->
+                    <StackPanel Grid.Row="0" Margin="0,0,0,6">
+                        <DockPanel Margin="0,0,0,5">
+                            <TextBlock Text="1. NGUỒN VIDEO ĐI DẠO YOUTUBE" FontWeight="Bold" FontSize="12" Foreground="#111827" VerticalAlignment="Center"/>
+                            <ComboBox x:Name="CboSourceMode" DockPanel.Dock="Right" Width="210" Height="25" VerticalContentAlignment="Center"
+                                      FontSize="11.5" SelectedIndex="0" SelectionChanged="CboSourceMode_SelectionChanged">
+                                <ComboBoxItem Content="🔍 Theo từ khóa tìm kiếm" Tag="keywords"/>
+                                <ComboBoxItem Content="🔗 Theo link Kênh / Video" Tag="urls"/>
+                                <ComboBoxItem Content="⚡ Lướt tab YouTube Shorts" Tag="shorts"/>
+                                <ComboBoxItem Content="🏠 Video trên Trang chủ" Tag="home"/>
+                            </ComboBox>
+                        </DockPanel>
+                        <TextBlock x:Name="TxtTargetHint" Text="Nhập danh sách từ khóa (mỗi dòng 1 từ khóa):" FontSize="11" Foreground="#6B7280"/>
+                    </StackPanel>
+
+                    <TextBox x:Name="TxtTargets" Grid.Row="1" AcceptsReturn="True" TextWrapping="Wrap"
+                             VerticalScrollBarVisibility="Auto" FontSize="12" Padding="6" Margin="0,0,0,8"/>
+
+                    <!-- Mẫu comment dạo -->
+                    <DockPanel Grid.Row="2" Margin="0,0,0,4">
+                        <TextBlock Text="2. MẪU COMMENT DẠO YOUTUBE (MỖI DÒNG 1 CÂU)" FontWeight="Bold" FontSize="11.5" Foreground="#111827"/>
+                        <TextBlock x:Name="TxtCommentCount" Text="0 mẫu" HorizontalAlignment="Right" FontSize="10.5" Foreground="#6B7280"/>
+                    </DockPanel>
+
+                    <TextBox x:Name="TxtComments" Grid.Row="3" AcceptsReturn="True" TextWrapping="Wrap"
+                             VerticalScrollBarVisibility="Auto" FontSize="11.5" Padding="6" TextChanged="TxtComments_TextChanged"/>
+                </Grid>
+            </Border>
+
+            <!-- CỘT PHẢI: CẤU HÌNH TƯƠNG TÁC & ĐIỀU KHIỂN -->
+            <Border Grid.Column="1" Background="White" BorderBrush="#E5E7EB" BorderThickness="1" CornerRadius="8" Padding="8">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Bottom" Margin="0,6,0,0">
+                        <Button Content="Lưu cấu hình đi dạo" Click="BtnSaveConfig_Click" Height="26" Margin="0,0,0,5"
+                                Background="#EFF6FF" BorderBrush="#BFDBFE" Foreground="#1D4ED8" FontWeight="SemiBold" FontSize="11.5"/>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="4"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="4"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <Button x:Name="BtnStartStroll" Grid.Column="0" Content="BẮT ĐẦU ĐI DẠO"
+                                    Click="BtnStartStroll_Click" Height="34" Padding="4,2"
+                                    Background="#16A34A" BorderBrush="#16A34A" Foreground="White" FontWeight="Bold" FontSize="11.5"/>
+                            <Button x:Name="BtnPauseStroll" Grid.Column="2" Content="⏸ Tạm dừng" Width="82" Height="34" Padding="4,2"
+                                    Click="BtnPauseStroll_Click" IsEnabled="False" FontSize="11"
+                                    Background="#D97706" BorderBrush="#D97706" Foreground="White" FontWeight="Bold"/>
+                            <Button x:Name="BtnStopStroll" Grid.Column="4" Content="DỪNG" Width="52" Height="34" Padding="2,2"
+                                    Click="BtnStopStroll_Click" IsEnabled="False" FontSize="11"
+                                    Background="#DC2626" BorderBrush="#DC2626" Foreground="White" FontWeight="Bold"/>
+                        </Grid>
+                    </StackPanel>
+
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel>
+                            <TextBlock Text="3. CẤU HÌNH ĐI DẠO YOUTUBE" FontWeight="Bold" FontSize="12" Foreground="#111827" Margin="0,0,0,6"/>
+
+                            <TextBlock Text="Kênh YouTube thực hiện:" FontWeight="SemiBold" FontSize="11.5" Foreground="#374151" Margin="0,0,0,3"/>
+                            <ComboBox x:Name="CboChannel" DisplayMemberPath="DisplayName" Height="26" VerticalContentAlignment="Center"
+                                      FontSize="11.5" SelectionChanged="CboChannel_SelectionChanged" Margin="0,0,0,8"/>
+
+                            <!-- Hành động tương tác -->
+                            <Border Background="#FEF2F2" BorderBrush="#FECACA" BorderThickness="1" CornerRadius="6" Padding="8" Margin="0,0,0,8">
+                                <StackPanel>
+                                    <TextBlock Text="Hành động khi đi dạo:" FontWeight="SemiBold" FontSize="11" Foreground="#991B1B" Margin="0,0,0,4"/>
+                                    <WrapPanel Margin="0,0,0,4">
+                                        <CheckBox x:Name="ChkLike" Content="Like video" IsChecked="True" FontSize="11.5" Foreground="#2563EB" FontWeight="SemiBold" Margin="0,0,10,4"/>
+                                        <CheckBox x:Name="ChkSubscribe" Content="Đăng ký (Sub)" IsChecked="False" FontSize="11.5" Foreground="#DC2626" FontWeight="SemiBold" Margin="0,0,10,4"/>
+                                        <CheckBox x:Name="ChkComment" Content="Comment" IsChecked="False" FontSize="11.5" Foreground="#059669" FontWeight="SemiBold"/>
+                                    </WrapPanel>
+                                    <CheckBox x:Name="ChkLikeComments" IsChecked="True" VerticalContentAlignment="Top">
+                                        <TextBlock Text="Like dạo bình luận đang hiển thị (không mở toàn bộ)" TextWrapping="Wrap" FontSize="11" Foreground="#374151"/>
+                                    </CheckBox>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Thông số xem thật & tần suất -->
+                            <Border Background="#F9FAFB" BorderBrush="#E5E7EB" BorderThickness="1" CornerRadius="6" Padding="8">
+                                <StackPanel>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
+                                        <TextBlock Text="Số video / nguồn:" VerticalAlignment="Center" FontSize="11.5" Width="136"/>
+                                        <TextBox x:Name="TxtMaxVideos" Text="6" Width="38" Height="23" FontSize="11.5" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"/>
+                                        <TextBlock Text="video" Margin="5,0,0,0" VerticalAlignment="Center" FontSize="11" Foreground="#4B5563"/>
+                                    </StackPanel>
+
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,5"
+                                                ToolTip="Xem thật tối thiểu 15-45s trước khi Like/Sub để tránh tụt tương tác">
+                                        <TextBlock Text="Xem mỗi video (giây):" VerticalAlignment="Center" FontSize="11.5" Width="136"/>
+                                        <TextBox x:Name="TxtMinWatch" Text="20" Width="38" Height="23" FontSize="11.5" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"/>
+                                        <TextBlock Text="–" Margin="4,0" VerticalAlignment="Center"/>
+                                        <TextBox x:Name="TxtMaxWatch" Text="45" Width="38" Height="23" FontSize="11.5" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"/>
+                                    </StackPanel>
+
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
+                                        <TextBlock Text="Random Comment:" VerticalAlignment="Center" FontSize="11.5" Width="136"/>
+                                        <TextBox x:Name="TxtCmtMin" Text="2" Width="32" Height="23" FontSize="11.5" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"/>
+                                        <TextBlock Text="–" Margin="3,0" VerticalAlignment="Center"/>
+                                        <TextBox x:Name="TxtCmtMax" Text="4" Width="32" Height="23" FontSize="11.5" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"/>
+                                        <TextBlock Text="vid/lần" Margin="4,0,0,0" VerticalAlignment="Center" FontSize="10.5" Foreground="#4B5563"/>
+                                    </StackPanel>
+
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
+                                        <TextBlock Text="Nghỉ chuyển video (s):" VerticalAlignment="Center" FontSize="11.5" Width="136"/>
+                                        <TextBox x:Name="TxtMinDelay" Text="5" Width="38" Height="23" FontSize="11.5" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"/>
+                                        <TextBlock Text="–" Margin="4,0" VerticalAlignment="Center"/>
+                                        <TextBox x:Name="TxtMaxDelay" Text="12" Width="38" Height="23" FontSize="11.5" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"/>
+                                    </StackPanel>
+
+                                    <DockPanel Margin="0,0,0,6">
+                                        <TextBlock Text="Trình duyệt:" VerticalAlignment="Center" FontSize="11.5" Margin="0,0,6,0"/>
+                                        <ComboBox x:Name="CboBrowser" Height="24" SelectedIndex="0" FontSize="11.5">
+                                            <ComboBoxItem Content="Google Chrome (chrome)" Tag="chrome"/>
+                                            <ComboBoxItem Content="Microsoft Edge (msedge)" Tag="msedge"/>
+                                            <ComboBoxItem Content="Chromium tích hợp" Tag="chromium"/>
+                                        </ComboBox>
+                                    </DockPanel>
+
+                                    <CheckBox x:Name="ChkDryRun" IsChecked="False" VerticalContentAlignment="Top">
+                                        <TextBlock Text="Chạy thử (chỉ xem video, KHÔNG Like/Sub/Comment thật)" TextWrapping="Wrap" FontSize="11" Foreground="#B45309"/>
+                                    </CheckBox>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+                </DockPanel>
+            </Border>
+        </Grid>
+
+        <!-- THANH TIẾN TRÌNH HIỆN TẠI -->
+        <ctrl:TaskProgressBar x:Name="ProgressTracker" Grid.Row="1" Margin="0,6,0,0"/>
+
+        <!-- NHẬT KÝ HOẠT ĐỘNG -->
+        <Border Grid.Row="2" Background="White" BorderBrush="#E5E7EB" BorderThickness="1" CornerRadius="8" Padding="6" Margin="0,6,0,0">
+            <DockPanel>
+                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,3">
+                    <TextBlock Text="NHẬT KÝ ĐI DẠO YOUTUBE" FontWeight="Bold" FontSize="11" Foreground="#374151" VerticalAlignment="Center"/>
+                    <Button Content="Xóa log" Click="BtnClearLog_Click" HorizontalAlignment="Right" Padding="6,1" FontSize="10.5"/>
+                </DockPanel>
+                <TextBox x:Name="TxtLog" IsReadOnly="True" VerticalScrollBarVisibility="Auto"
+                         TextWrapping="Wrap" FontFamily="Consolas" FontSize="11"
+                         Background="#111827" Foreground="#E5E7EB" BorderThickness="0" Padding="5"/>
+            </DockPanel>
+        </Border>
+    </Grid>
+</UserControl>

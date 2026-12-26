@@ -32,7 +32,7 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 # 3. Xoa du lieu ca nhan/debug neu vo tinh co trong thu muc publish
-foreach ($skip in @("data", "fb_profile")) {
+foreach ($skip in @("data", "fb_profile", "yt_profile")) {
     $p = Join-Path $PublishDir $skip
     if (Test-Path $p) { Remove-Item -Recurse -Force $p }
 }

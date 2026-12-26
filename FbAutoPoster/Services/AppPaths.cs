@@ -10,6 +10,7 @@ namespace FbAutoPoster.Services
         public static string AppDataRoot => ResolvedRoot.Value;
         public static string DataDirectory => Path.Combine(AppDataRoot, "data");
         public static string ProfileDirectory => Path.Combine(AppDataRoot, "fb_profile");
+        public static string YouTubeProfileDirectory => Path.Combine(AppDataRoot, "yt_profile");
 
         private static string ResolveWritableRoot()
         {

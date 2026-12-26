@@ -174,7 +174,7 @@ namespace FbAutoPoster.Views
                     AccentColor = "#DC2626",
                     BadgeBackground = "#FEF2F2",
                     BadgeForeground = "#B91C1C",
-                    SyncButtonText = "Đồng bộ nhóm",
+                    SyncButtonText = "Đồng bộ kênh",
                     ShowAuthControls = true
                 },
                 _ => new FeaturePlatformGroup

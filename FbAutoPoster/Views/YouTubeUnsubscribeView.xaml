@@ -1,0 +1,220 @@
+<UserControl x:Class="FbAutoPoster.Views.YouTubeUnsubscribeView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ctrl="clr-namespace:FbAutoPoster.Controls"
+             Background="#F3F4F6">
+
+    <Grid Margin="8">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="74"/>
+        </Grid.RowDefinitions>
+
+        <Grid Grid.Row="0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="310"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- CỘT TRÁI: LỌC & CHỌN KÊNH CẦN HỦY ĐĂNG KÝ -->
+            <Border Grid.Column="0" Background="White" BorderBrush="#E5E7EB" BorderThickness="1" CornerRadius="8" Padding="8" Margin="0,0,8,0">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                        <DockPanel Margin="0,0,0,5">
+                            <StackPanel DockPanel.Dock="Left" VerticalAlignment="Center">
+                                <TextBlock Text="1. LỌC &amp; CHỌN KÊNH CẦN HỦY ĐĂNG KÝ (UNSUBSCRIBE)" FontWeight="Bold" FontSize="12" Foreground="#111827"/>
+                                <TextBlock x:Name="TxtFilterSummary" Text="Đang hiển thị: 0/0 kênh • Đã chọn hủy: 0 kênh"
+                                           FontSize="11" FontWeight="SemiBold" Foreground="#DC2626" Margin="0,1,0,0"/>
+                            </StackPanel>
+                            <Button DockPanel.Dock="Right" Content="Nạp lại DS" Click="BtnReload_Click" FontSize="11" Padding="7,3" VerticalAlignment="Center"/>
+                        </DockPanel>
+
+                        <Border Background="#F9FAFB" BorderBrush="#E5E7EB" BorderThickness="1" CornerRadius="6" Padding="7,6">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,5">
+                                    <ComboBox x:Name="CboFilterMode" DockPanel.Dock="Right" Width="140" Height="26"
+                                              VerticalContentAlignment="Center" FontSize="11.5" SelectedIndex="0"
+                                              SelectionChanged="CboFilterMode_SelectionChanged" Margin="6,0,0,0">
+                                        <ComboBoxItem Content="Tất cả kênh" Tag="all"/>
+                                        <ComboBoxItem Content="Đã chọn hủy" Tag="selected"/>
+                                        <ComboBoxItem Content="Chưa chọn" Tag="unselected"/>
+                                    </ComboBox>
+
+                                    <Grid>
+                                        <TextBox x:Name="TxtFilterKeyword" Height="26" VerticalContentAlignment="Center"
+                                                 Padding="6,2" FontSize="11.5" TextChanged="TxtFilterKeyword_TextChanged"/>
+                                        <TextBlock x:Name="TxtFilterPlaceholder"
+                                                   Text="Lọc theo tên / URL kênh (nhiều từ khóa cách bằng dấu phẩy ,)..."
+                                                   IsHitTestVisible="False" Foreground="#9CA3AF" FontSize="11"
+                                                   VerticalAlignment="Center" Margin="8,0,0,0" TextTrimming="CharacterEllipsis"/>
+                                    </Grid>
+                                </DockPanel>
+
+                                <DockPanel>
+                                    <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
+                                        <Button Content="Chọn đang lọc" Click="BtnSelectVisible_Click" Padding="6,2" FontSize="11" Margin="0,0,5,0"
+                                                Background="#FEF2F2" BorderBrush="#FECACA" Foreground="#B91C1C" FontWeight="SemiBold"/>
+                                        <Button Content="Bỏ chọn đang lọc" Click="BtnDeselectVisible_Click" Padding="6,2" FontSize="11" Margin="0,0,5,0"/>
+                                        <Button Content="Đảo chọn" Click="BtnInvertVisible_Click" Padding="6,2" FontSize="11"/>
+                                    </StackPanel>
+                                    <Button DockPanel.Dock="Right" Content="Bỏ chọn hết" Click="BtnClearAllSelection_Click"
+                                            Padding="6,2" FontSize="11" Foreground="#DC2626"/>
+                                </DockPanel>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <DataGrid x:Name="DgChannels"
+                              AutoGenerateColumns="False"
+                              CanUserAddRows="False"
+                              CanUserDeleteRows="False"
+                              HeadersVisibility="Column"
+                              GridLinesVisibility="Horizontal"
+                              HorizontalGridLinesBrush="#F3F4F6"
+                              BorderBrush="#E5E7EB"
+                              BorderThickness="1"
+                              RowBackground="White"
+                              AlternatingRowBackground="#FAFAFA"
+                              RowHeight="30">
+                        <DataGrid.ColumnHeaderStyle>
+                            <Style TargetType="DataGridColumnHeader">
+                                <Setter Property="Background" Value="#F3F4F6"/>
+                                <Setter Property="Foreground" Value="#374151"/>
+                                <Setter Property="FontWeight" Value="SemiBold"/>
+                                <Setter Property="FontSize" Value="11.5"/>
+                                <Setter Property="Padding" Value="5,5"/>
+                                <Setter Property="BorderBrush" Value="#E5E7EB"/>
+                                <Setter Property="BorderThickness" Value="0,0,0,1"/>
+                            </Style>
+                        </DataGrid.ColumnHeaderStyle>
+
+                        <DataGrid.Columns>
+                            <DataGridTemplateColumn Header="Chọn" Width="44">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                  Click="RowSelection_Click" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+
+                            <DataGridTemplateColumn Header="Tên kênh" Width="*">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding ChannelName}" VerticalAlignment="Center"
+                                                   TextTrimming="CharacterEllipsis" Margin="5,0" FontSize="11.5" ToolTip="{Binding ChannelUrl}"/>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+
+                            <DataGridTemplateColumn Header="Handle / ID" Width="135">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding ChannelId}" VerticalAlignment="Center"
+                                                   TextTrimming="CharacterEllipsis" Margin="5,0" FontSize="11" Foreground="#6B7280" ToolTip="{Binding ChannelUrl}"/>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+
+                            <DataGridTemplateColumn Header="Trạng thái" Width="135">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding StatusText}" VerticalAlignment="Center"
+                                                   TextTrimming="CharacterEllipsis" Margin="5,0" FontSize="11" Foreground="#DC2626" FontWeight="SemiBold"/>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </Border>
+
+            <!-- CỘT PHẢI: CẤU HÌNH & NGOẠI LỆ WHITELIST -->
+            <Border Grid.Column="1" Background="White" BorderBrush="#E5E7EB" BorderThickness="1" CornerRadius="8" Padding="8">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Bottom" Margin="0,6,0,0">
+                        <Button Content="Lưu cấu hình" Click="BtnSaveConfig_Click" Height="26" Margin="0,0,0,5"
+                                Background="#EFF6FF" BorderBrush="#BFDBFE" Foreground="#1D4ED8" FontWeight="SemiBold" FontSize="11.5"/>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="4"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="4"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <Button x:Name="BtnStartUnsub" Grid.Column="0" Content="HỦY ĐĂNG KÝ"
+                                    Click="BtnStartUnsub_Click" Height="34" Padding="4,2"
+                                    Background="#DC2626" BorderBrush="#DC2626" Foreground="White" FontWeight="Bold" FontSize="11.5"/>
+                            <Button x:Name="BtnPauseUnsub" Grid.Column="2" Content="⏸ Tạm dừng" Width="82" Height="34" Padding="4,2"
+                                    Click="BtnPauseUnsub_Click" IsEnabled="False" FontSize="11"
+                                    Background="#D97706" BorderBrush="#D97706" Foreground="White" FontWeight="Bold"/>
+                            <Button x:Name="BtnStopUnsub" Grid.Column="4" Content="DỪNG" Width="52" Height="34" Padding="2,2"
+                                    Click="BtnStopUnsub_Click" IsEnabled="False" FontSize="11"
+                                    Background="#374151" BorderBrush="#374151" Foreground="White" FontWeight="Bold"/>
+                        </Grid>
+                    </StackPanel>
+
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel>
+                            <TextBlock Text="2. CẤU HÌNH HỦY ĐĂNG KÝ" FontWeight="Bold" FontSize="12" Foreground="#111827" Margin="0,0,0,6"/>
+
+                            <TextBlock Text="Kênh YouTube thực hiện:" FontWeight="SemiBold" FontSize="11.5" Foreground="#374151" Margin="0,0,0,3"/>
+                            <ComboBox x:Name="CboChannel" DisplayMemberPath="DisplayName" Height="26" VerticalContentAlignment="Center"
+                                      FontSize="11.5" SelectionChanged="CboChannel_SelectionChanged" Margin="0,0,0,8"/>
+
+                            <TextBlock Text="Ngoại lệ — KHÔNG hủy (mỗi dòng 1 tên):" FontWeight="SemiBold" FontSize="11" Foreground="#374151" Margin="0,0,0,3"/>
+                            <TextBox x:Name="TxtExcludes" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"
+                                     Height="68" FontSize="11.5" Padding="5" Margin="0,0,0,8"/>
+
+                            <Border Background="#F9FAFB" BorderBrush="#E5E7EB" BorderThickness="1" CornerRadius="6" Padding="8">
+                                <StackPanel>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                                        <TextBlock Text="Nghỉ giữa kênh (giây):" VerticalAlignment="Center" FontSize="11.5" Width="134"/>
+                                        <TextBox x:Name="TxtMinDelay" Text="3" Width="40" Height="23" FontSize="11.5" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"/>
+                                        <TextBlock Text="–" Margin="4,0" VerticalAlignment="Center"/>
+                                        <TextBox x:Name="TxtMaxDelay" Text="7" Width="40" Height="23" FontSize="11.5" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"/>
+                                    </StackPanel>
+
+                                    <DockPanel Margin="0,0,0,6">
+                                        <TextBlock Text="Trình duyệt:" VerticalAlignment="Center" FontSize="11.5" Margin="0,0,6,0"/>
+                                        <ComboBox x:Name="CboBrowser" Height="24" SelectedIndex="0" FontSize="11.5">
+                                            <ComboBoxItem Content="Google Chrome (chrome)" Tag="chrome"/>
+                                            <ComboBoxItem Content="Microsoft Edge (msedge)" Tag="msedge"/>
+                                            <ComboBoxItem Content="Chromium tích hợp" Tag="chromium"/>
+                                        </ComboBox>
+                                    </DockPanel>
+
+                                    <CheckBox x:Name="ChkRemoveAfter" IsChecked="True" VerticalContentAlignment="Top" Margin="0,0,0,5">
+                                        <TextBlock Text="Tự xóa kênh khỏi danh sách đã lưu sau khi hủy" TextWrapping="Wrap" FontSize="11" Foreground="#374151"/>
+                                    </CheckBox>
+
+                                    <CheckBox x:Name="ChkDryRun" IsChecked="False" VerticalContentAlignment="Top">
+                                        <TextBlock Text="Chạy thử (chỉ kiểm tra nút 'Đã đăng ký', KHÔNG hủy thật)" TextWrapping="Wrap" FontSize="11" Foreground="#B45309"/>
+                                    </CheckBox>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+                </DockPanel>
+            </Border>
+        </Grid>
+
+        <!-- THANH TIẾN TRÌNH HIỆN TẠI -->
+        <ctrl:TaskProgressBar x:Name="ProgressTracker" Grid.Row="1" Margin="0,6,0,0"/>
+
+        <!-- NHẬT KÝ HOẠT ĐỘNG -->
+        <Border Grid.Row="2" Background="White" BorderBrush="#E5E7EB" BorderThickness="1" CornerRadius="8" Padding="6" Margin="0,6,0,0">
+            <DockPanel>
+                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,3">
+                    <TextBlock Text="NHẬT KÝ HỦY ĐĂNG KÝ YOUTUBE" FontWeight="Bold" FontSize="11" Foreground="#374151" VerticalAlignment="Center"/>
+                    <Button Content="Xóa log" Click="BtnClearLog_Click" HorizontalAlignment="Right" Padding="6,1" FontSize="10.5"/>
+                </DockPanel>
+                <TextBox x:Name="TxtLog" IsReadOnly="True" VerticalScrollBarVisibility="Auto"
+                         TextWrapping="Wrap" FontFamily="Consolas" FontSize="11"
+                         Background="#111827" Foreground="#E5E7EB" BorderThickness="0" Padding="5"/>
+            </DockPanel>
+        </Border>
+    </Grid>
+</UserControl>
