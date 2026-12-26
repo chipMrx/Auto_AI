@@ -664,6 +664,21 @@ namespace FbAutoPoster.Services
             return collectedGroups.Values.ToList();
         }
 
+        private static async Task WaitIfPausedAsync(TaskExecutionController? controller, Stopwatch? sw, Action<string> log, CancellationToken ct)
+        {
+            if (controller == null || !controller.IsPaused) return;
+            bool wasRunning = sw != null && sw.IsRunning;
+            if (wasRunning) sw!.Stop();
+            try
+            {
+                await controller.WaitIfPausedAsync(ct, log);
+            }
+            finally
+            {
+                if (wasRunning && !ct.IsCancellationRequested) sw!.Start();
+            }
+        }
+
         /// <summary>
         /// Chạy tuần tự đăng bài lên danh sách nhóm đã chọn với khoảng nghỉ ngẫu nhiên.
         /// </summary>
@@ -677,7 +692,8 @@ namespace FbAutoPoster.Services
             int maxDelaySeconds,
             bool dryRun,
             Action<string> log,
-            CancellationToken ct)
+            CancellationToken ct,
+            TaskExecutionController? controller = null)
         {
             var validImages = orderedImagePaths.Where(File.Exists).ToList();
             if (validImages.Count != orderedImagePaths.Count)
@@ -685,6 +701,7 @@ namespace FbAutoPoster.Services
                 log($"Cảnh báo: Bỏ qua {orderedImagePaths.Count - validImages.Count} ảnh không còn tồn tại trên đĩa.");
             }
 
+            controller?.ReportProgress(0, targetGroups.Count, "Đang mở trình duyệt Facebook...", isIndeterminate: true);
             using var playwright = await Playwright.CreateAsync();
             await using var context = await LaunchPersistentBrowserAsync(playwright, browserChannel, headless: false, log);
             var page = context.Pages.Count > 0 ? context.Pages[0] : await context.NewPageAsync();
@@ -699,13 +716,17 @@ namespace FbAutoPoster.Services
             }
 
             // Chuyển tư cách đăng (Cá nhân <-> Fanpage)
+            controller?.ReportProgress(0, targetGroups.Count, $"Đang kiểm tra tư cách: {identity.DisplayName}...", isIndeterminate: true);
             await TrySwitchIdentityAsync(page, identity, log, ct);
 
             for (int i = 0; i < targetGroups.Count; i++)
             {
                 ct.ThrowIfCancellationRequested();
+                await WaitIfPausedAsync(controller, null, log, ct);
+
                 var group = targetGroups[i];
                 group.LastPostStatus = "Đang xử lý...";
+                controller?.ReportProgress(i, targetGroups.Count, $"[{i + 1}/{targetGroups.Count}] Đang đăng: {group.GroupName}");
                 log($"[{i + 1}/{targetGroups.Count}] Đang vào nhóm: {group.GroupName}");
 
                 try
@@ -713,6 +734,7 @@ namespace FbAutoPoster.Services
                     await PostSingleGroupAsync(page, group, content, validImages, dryRun, log, ct);
                     group.LastPostStatus = dryRun ? "Đã điền thử (Dry Run)" : "Đã đăng";
                     log($"[{i + 1}/{targetGroups.Count}] Thành công: {group.GroupName}");
+                    controller?.ReportProgress(i + 1, targetGroups.Count, $"[{i + 1}/{targetGroups.Count}] Hoàn thành: {group.GroupName}");
                 }
                 catch (OperationCanceledException)
                 {
@@ -723,6 +745,7 @@ namespace FbAutoPoster.Services
                 {
                     group.LastPostStatus = "Lỗi";
                     log($"[{i + 1}/{targetGroups.Count}] LỖI tại nhóm '{group.GroupName}': {ex.Message}");
+                    controller?.ReportProgress(i + 1, targetGroups.Count, $"[{i + 1}/{targetGroups.Count}] Lỗi tại: {group.GroupName}");
                 }
 
                 // Nghỉ ngẫu nhiên trước khi qua nhóm tiếp theo
@@ -736,6 +759,8 @@ namespace FbAutoPoster.Services
                     for (int s = waitSeconds; s > 0; s--)
                     {
                         ct.ThrowIfCancellationRequested();
+                        await WaitIfPausedAsync(controller, null, log, ct);
+                        controller?.ReportProgress(i + 1, targetGroups.Count, $"Đang nghỉ {s}s trước nhóm {i + 2}/{targetGroups.Count}...");
                         await Task.Delay(1000, ct);
                     }
                 }
@@ -743,6 +768,7 @@ namespace FbAutoPoster.Services
 
             if (dryRun)
             {
+                controller?.ReportProgress(targetGroups.Count, targetGroups.Count, "Dry Run hoàn tất — giữ trình duyệt 10s để kiểm tra...");
                 log("Chế độ chạy thử (Dry Run) đã hoàn tất. Giữ cửa sổ mở 10 giây để bạn kiểm tra...");
                 await Task.Delay(10000, ct);
             }
@@ -2160,8 +2186,10 @@ namespace FbAutoPoster.Services
             IReadOnlyList<StrollGroupItem> targetGroups,
             StrollRunOptions options,
             Action<string> log,
-            CancellationToken ct)
+            CancellationToken ct,
+            TaskExecutionController? controller = null)
         {
+            controller?.ReportProgress(0, targetGroups.Count, "Đang mở trình duyệt Facebook...", isIndeterminate: true);
             using var playwright = await Playwright.CreateAsync();
             await using var context = await LaunchPersistentBrowserAsync(playwright, options.BrowserChannel, headless: false, log);
             var page = context.Pages.Count > 0 ? context.Pages[0] : await context.NewPageAsync();
@@ -2175,11 +2203,13 @@ namespace FbAutoPoster.Services
                 throw new InvalidOperationException("Chưa đăng nhập Facebook. Hãy bấm 'Đăng nhập FB' trước.");
             }
 
+            controller?.ReportProgress(0, targetGroups.Count, $"Đang kiểm tra tư cách: {identity.DisplayName}...", isIndeterminate: true);
             await TrySwitchIdentityAsync(page, identity, log, ct);
 
             for (int i = 0; i < targetGroups.Count; i++)
             {
                 ct.ThrowIfCancellationRequested();
+                await WaitIfPausedAsync(controller, null, log, ct);
                 var group = targetGroups[i];
 
                 var activeActions = new List<string>();
@@ -2189,11 +2219,13 @@ namespace FbAutoPoster.Services
                 string actionSummary = activeActions.Count > 0 ? string.Join(" + ", activeActions) : "Chỉ lướt xem";
 
                 group.StatusText = "Đang vào nhóm...";
+                controller?.ReportProgress(i, targetGroups.Count, $"[Nhóm {i + 1}/{targetGroups.Count}] Đang vào: {group.GroupName}");
                 log($"[{i + 1}/{targetGroups.Count}] Bắt đầu đi dạo nhóm '{group.GroupName}' ({actionSummary})");
 
                 try
                 {
-                    await StrollSingleGroupAsync(page, group, options, log, ct);
+                    await StrollSingleGroupAsync(page, group, options, i + 1, targetGroups.Count, log, ct, controller);
+                    controller?.ReportProgress(i + 1, targetGroups.Count, $"[Nhóm {i + 1}/{targetGroups.Count}] Xong: {group.GroupName}");
                 }
                 catch (OperationCanceledException)
                 {
@@ -2204,6 +2236,7 @@ namespace FbAutoPoster.Services
                 {
                     group.StatusText = "Lỗi";
                     log($"[{i + 1}/{targetGroups.Count}] LỖI khi đi dạo nhóm '{group.GroupName}': {ex.Message}");
+                    controller?.ReportProgress(i + 1, targetGroups.Count, $"[Nhóm {i + 1}/{targetGroups.Count}] Lỗi: {group.GroupName}");
                 }
 
                 // Nghỉ ngẫu nhiên trước khi ghé nhóm tiếp theo
@@ -2217,6 +2250,8 @@ namespace FbAutoPoster.Services
                     for (int s = waitSeconds; s > 0; s--)
                     {
                         ct.ThrowIfCancellationRequested();
+                        await WaitIfPausedAsync(controller, null, log, ct);
+                        controller?.ReportProgress(i + 1, targetGroups.Count, $"Đang nghỉ {s}s trước khi sang nhóm {i + 2}/{targetGroups.Count}...");
                         await Task.Delay(1000, ct);
                     }
                 }
@@ -2227,8 +2262,11 @@ namespace FbAutoPoster.Services
             IPage page,
             StrollGroupItem group,
             StrollRunOptions options,
+            int groupIndex,
+            int totalGroups,
             Action<string> log,
-            CancellationToken ct)
+            CancellationToken ct,
+            TaskExecutionController? controller = null)
         {
             await page.GotoAsync(group.GroupUrl, new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 60000 });
             await Task.Delay(3000, ct);
@@ -2247,10 +2285,16 @@ namespace FbAutoPoster.Services
             int processedPosts = 0;
             int likeCount = 0;
             int followCount = 0;
+            int commentLikeCount = 0;
+            int commentFollowCount = 0;
             int commentCount = 0;
             int emptyScrolls = 0;
             int postCounter = 0;
             int lastCommentIndex = -1;
+
+            int commentEveryMin = Math.Max(1, options.CommentEveryMinPosts);
+            int commentEveryMax = Math.Max(commentEveryMin, options.CommentEveryMaxPosts);
+            int nextCommentAtPost = Random.Shared.Next(commentEveryMin, commentEveryMax + 1);
 
             var validComments = options.Comments
                 .Where(c => !string.IsNullOrWhiteSpace(c))
@@ -2265,6 +2309,7 @@ namespace FbAutoPoster.Services
             while (processedPosts < maxPosts && sw.Elapsed.TotalSeconds < targetSeconds)
             {
                 ct.ThrowIfCancellationRequested();
+                await WaitIfPausedAsync(controller, sw, log, ct);
 
                 var postLocator = await TryFindNextUnstrolledPostAsync(page, ++postCounter);
                 if (postLocator == null)
@@ -2278,7 +2323,7 @@ namespace FbAutoPoster.Services
 
                     int wheelDelta = Random.Shared.Next(700, 1150);
                     await page.Mouse.WheelAsync(0, wheelDelta);
-                    await DelayWithLimitAsync(Random.Shared.Next(1500, 2600), sw, targetSeconds, ct);
+                    await DelayWithLimitAsync(Random.Shared.Next(1500, 2600), sw, targetSeconds, ct, controller, log);
                     continue;
                 }
 
@@ -2295,10 +2340,12 @@ namespace FbAutoPoster.Services
                     // Bỏ qua nếu bài bị gỡ
                 }
 
-                await DelayWithLimitAsync(Random.Shared.Next(1200, 2200), sw, targetSeconds, ct);
+                await DelayWithLimitAsync(Random.Shared.Next(1200, 2200), sw, targetSeconds, ct, controller, log);
                 if (sw.Elapsed.TotalSeconds >= targetSeconds) break;
 
                 group.StatusText = $"Đang đi dạo: {processedPosts}/{maxPosts} bài ({FormatDuration((int)sw.Elapsed.TotalSeconds)}/{FormatDuration(targetSeconds)})";
+                controller?.ReportProgress(groupIndex - 1, totalGroups,
+                    $"[Nhóm {groupIndex}/{totalGroups} • Bài {processedPosts}/{maxPosts} • {FormatDuration((int)sw.Elapsed.TotalSeconds)}/{FormatDuration(targetSeconds)}] {group.GroupName}");
 
                 if (options.DryRun)
                 {
@@ -2309,11 +2356,12 @@ namespace FbAutoPoster.Services
                     // 1. Hành động LIKE
                     if (group.DoLike && sw.Elapsed.TotalSeconds < targetSeconds)
                     {
+                        await WaitIfPausedAsync(controller, sw, log, ct);
                         if (await TryLikePostAsync(postLocator, ct))
                         {
                             likeCount++;
                             log($"  [Bài #{processedPosts}/{maxPosts}] ✓ Đã Like.");
-                            await DelayWithLimitAsync(Random.Shared.Next(900, 1800), sw, targetSeconds, ct);
+                            await DelayWithLimitAsync(Random.Shared.Next(900, 1800), sw, targetSeconds, ct, controller, log);
                         }
                         else
                         {
@@ -2321,33 +2369,75 @@ namespace FbAutoPoster.Services
                         }
                     }
 
-                    // 2. Hành động FOLLOW
+                    // 2. Hành động FOLLOW tác giả bài viết
                     if (group.DoFollow && sw.Elapsed.TotalSeconds < targetSeconds)
                     {
+                        await WaitIfPausedAsync(controller, sw, log, ct);
                         if (await TryFollowFromPostAsync(postLocator, ct))
                         {
                             followCount++;
                             log($"  [Bài #{processedPosts}/{maxPosts}] ✓ Đã Follow tác giả/trang.");
-                            await DelayWithLimitAsync(Random.Shared.Next(900, 1800), sw, targetSeconds, ct);
+                            await DelayWithLimitAsync(Random.Shared.Next(900, 1800), sw, targetSeconds, ct, controller, log);
                         }
                     }
 
-                    // 3. Hành động COMMENT
+                    // 2b. Hành động LIKE & FOLLOW dạo các bình luận đang hiển thị dưới bài viết (KHÔNG mở toàn bộ bình luận)
+                    if (options.InteractVisibleComments && (group.DoLike || group.DoFollow) && sw.Elapsed.TotalSeconds < targetSeconds)
+                    {
+                        await WaitIfPausedAsync(controller, sw, log, ct);
+                        var (cmtLikes, cmtFollows) = await TryInteractVisibleCommentsInPostAsync(
+                            postLocator,
+                            group.DoLike,
+                            group.DoFollow,
+                            sw,
+                            targetSeconds,
+                            ct,
+                            controller,
+                            log);
+
+                        if (cmtLikes > 0)
+                        {
+                            commentLikeCount += cmtLikes;
+                            likeCount += cmtLikes;
+                            log($"  [Bài #{processedPosts}/{maxPosts}] ✓ Đã Like {cmtLikes} bình luận đang hiển thị.");
+                        }
+
+                        if (cmtFollows > 0)
+                        {
+                            commentFollowCount += cmtFollows;
+                            followCount += cmtFollows;
+                            log($"  [Bài #{processedPosts}/{maxPosts}] ✓ Đã Follow {cmtFollows} người bình luận đang hiển thị.");
+                        }
+                    }
+
+                    // 3. Hành động COMMENT (random theo tần suất vd 2–4 bài comment 1 lần)
                     if (group.DoComment && validComments.Count > 0 && sw.Elapsed.TotalSeconds < targetSeconds)
                     {
-                        int chosenIdx = PickRandomCommentIndex(validComments.Count, lastCommentIndex);
-                        lastCommentIndex = chosenIdx;
-                        string commentText = validComments[chosenIdx];
-
-                        if (await TryCommentOnPostAsync(page, postLocator, commentText, log, ct))
+                        if (processedPosts >= nextCommentAtPost)
                         {
-                            commentCount++;
-                            log($"  [Bài #{processedPosts}/{maxPosts}] ✓ Đã Comment: \"{commentText}\"");
-                            await DelayWithLimitAsync(Random.Shared.Next(1200, 2200), sw, targetSeconds, ct);
+                            await WaitIfPausedAsync(controller, sw, log, ct);
+                            int chosenIdx = PickRandomCommentIndex(validComments.Count, lastCommentIndex);
+                            lastCommentIndex = chosenIdx;
+                            string commentText = validComments[chosenIdx];
+
+                            if (await TryCommentOnPostAsync(page, postLocator, commentText, log, ct))
+                            {
+                                commentCount++;
+                                int gap = Random.Shared.Next(commentEveryMin, commentEveryMax + 1);
+                                nextCommentAtPost = processedPosts + gap;
+                                log($"  [Bài #{processedPosts}/{maxPosts}] ✓ Đã Comment: \"{commentText}\" (lần tới dự kiến ở bài #{nextCommentAtPost}).");
+                                await DelayWithLimitAsync(Random.Shared.Next(1200, 2200), sw, targetSeconds, ct, controller, log);
+                            }
+                            else
+                            {
+                                // Bài này không bình luận được -> thử lại ở bài kế tiếp
+                                nextCommentAtPost = processedPosts + 1;
+                                log($"  [Bài #{processedPosts}/{maxPosts}] - Không gửi được Comment (bài có thể đã tắt bình luận, sẽ thử ở bài kế tiếp).");
+                            }
                         }
                         else
                         {
-                            log($"  [Bài #{processedPosts}/{maxPosts}] - Không gửi được Comment (bài có thể đã tắt bình luận).");
+                            log($"  [Bài #{processedPosts}/{maxPosts}] - Bỏ qua Comment (random {commentEveryMin}–{commentEveryMax} bài/lần, dự kiến ở bài #{nextCommentAtPost}).");
                         }
                     }
 
@@ -2365,7 +2455,7 @@ namespace FbAutoPoster.Services
                 int minPostDelayMs = Math.Max(1, options.MinPostDelaySeconds) * 1000;
                 int maxPostDelayMs = Math.Max(minPostDelayMs, options.MaxPostDelaySeconds * 1000);
                 int postWaitMs = Random.Shared.Next(minPostDelayMs, maxPostDelayMs + 1);
-                await DelayWithLimitAsync(postWaitMs, sw, targetSeconds, ct);
+                await DelayWithLimitAsync(postWaitMs, sw, targetSeconds, ct, controller, log);
             }
 
             sw.Stop();
@@ -2377,7 +2467,10 @@ namespace FbAutoPoster.Services
 
             string modePrefix = options.DryRun ? "[Dry Run] " : string.Empty;
             group.StatusText = $"{modePrefix}Xong ({processedPosts} bài | L:{likeCount} F:{followCount} C:{commentCount})";
-            log($"  ✓ Rời nhóm '{group.GroupName}' ({reason}, tổng {FormatDuration((int)sw.Elapsed.TotalSeconds)} | {processedPosts} bài | Like: {likeCount}, Follow: {followCount}, Comment: {commentCount}).");
+            string cmtSummary = (commentLikeCount > 0 || commentFollowCount > 0)
+                ? $" (gồm Like BL: {commentLikeCount}, Follow BL: {commentFollowCount})"
+                : string.Empty;
+            log($"  ✓ Rời nhóm '{group.GroupName}' ({reason}, tổng {FormatDuration((int)sw.Elapsed.TotalSeconds)} | {processedPosts} bài | Like: {likeCount}, Follow: {followCount}, Comment: {commentCount}{cmtSummary}).");
         }
 
         private static async Task<ILocator?> TryFindNextUnstrolledPostAsync(IPage page, int sequenceId)
@@ -2598,6 +2691,157 @@ namespace FbAutoPoster.Services
             }
         }
 
+        /// <summary>
+        /// Like và/hoặc Follow dạo các bình luận đang hiển thị sẵn dưới bài viết (không bấm 'Xem thêm bình luận').
+        /// </summary>
+        private static async Task<(int Likes, int Follows)> TryInteractVisibleCommentsInPostAsync(
+            ILocator post,
+            bool doLike,
+            bool doFollow,
+            Stopwatch sw,
+            int targetSeconds,
+            CancellationToken ct,
+            TaskExecutionController? controller = null,
+            Action<string>? log = null)
+        {
+            int likedComments = 0;
+            int followedCommenters = 0;
+            const int maxVisibleCommentsPerPost = 6;
+
+            string batchId = $"cmti_{Guid.NewGuid():N}";
+            string[] targetMarkers;
+            try
+            {
+                targetMarkers = await post.EvaluateAsync<string[]>(@"(postEl, args) => {
+                    const { batchId, doLike, doFollow, maxCount } = args;
+                    const commentArticles = Array.from(postEl.querySelectorAll('[role=""article""]')).filter(art => {
+                        if (art === postEl) return false;
+                        const rect = art.getBoundingClientRect();
+                        const style = window.getComputedStyle(art);
+                        if (rect.width < 80 || rect.height < 24 || style.display === 'none' || style.visibility === 'hidden') return false;
+
+                        const aria = (art.getAttribute('aria-label') || '').trim();
+                        const isCommentAria = /^(Bình luận|Phản hồi|Comment|Reply)(\s|$)/i.test(aria);
+                        const parentArt = art.parentElement ? art.parentElement.closest('[role=""article""]') : null;
+                        const isNestedArt = Boolean(parentArt && postEl.contains(parentArt));
+                        return isCommentAria || isNestedArt;
+                    });
+
+                    const activeBlueColors = new Set([
+                        'rgb(8, 102, 255)', 'rgb(24, 119, 242)', 'rgb(32, 120, 244)', 'rgb(5, 113, 237)'
+                    ]);
+
+                    const results = [];
+                    let processedComments = 0;
+
+                    for (const cmt of commentArticles) {
+                        if (processedComments >= maxCount) break;
+                        const buttons = Array.from(cmt.querySelectorAll('[role=""button""], button'));
+                        let likedThis = false;
+                        let followedThis = false;
+
+                        for (const btn of buttons) {
+                            // Đảm bảo nút thuộc chính bình luận hiện tại, không lấy nút của phản hồi lồng sâu hơn
+                            if (btn.closest('[role=""article""]') !== cmt) continue;
+                            if (btn.getAttribute('aria-disabled') === 'true' || btn.disabled) continue;
+
+                            const rect = btn.getBoundingClientRect();
+                            const style = window.getComputedStyle(btn);
+                            if (rect.width <= 0 || rect.height <= 0 || style.display === 'none' || style.visibility === 'hidden') continue;
+
+                            const aria = (btn.getAttribute('aria-label') || '').trim();
+                            const text = (btn.innerText || '').trim().replace(/\s+/g, ' ');
+
+                            if (doLike && !likedThis) {
+                                const alreadyLiked =
+                                    btn.getAttribute('aria-pressed') === 'true' ||
+                                    /^(Gỡ|Bỏ|Remove|Unlike)(\s|$)/i.test(aria) ||
+                                    /^(Đã thích|Liked|Yêu thích|Haha|Thương thương|Wow|Buồn|Phẫn nộ|Love|Care|Sad|Angry)$/i.test(text) ||
+                                    activeBlueColors.has((style.color || '').trim());
+
+                                if (!alreadyLiked) {
+                                    const isLikeBtn =
+                                        /^(Thích|Bày tỏ cảm xúc Thích|Like|React Like)(\s|$)/i.test(aria) ||
+                                        /^(Thích|Like)$/i.test(text);
+
+                                    if (isLikeBtn && !/bài viết|post/i.test(aria)) {
+                                        const tag = `${batchId}_L_${results.length}`;
+                                        btn.setAttribute('data-fbap-cmtact', tag);
+                                        results.push('L:' + tag);
+                                        likedThis = true;
+                                        continue;
+                                    }
+                                }
+                            }
+
+                            if (doFollow && !followedThis) {
+                                const isFollowBtn =
+                                    (/^(Theo dõi|Follow)$/i.test(text) || /^(Theo dõi|Follow)(\s|$)/i.test(aria)) &&
+                                    !/^(Đang theo dõi|Bỏ theo dõi|Following|Unfollow)/i.test(text) &&
+                                    !/^(Đang theo dõi|Bỏ theo dõi|Following|Unfollow)/i.test(aria);
+
+                                if (isFollowBtn) {
+                                    const tag = `${batchId}_F_${results.length}`;
+                                    btn.setAttribute('data-fbap-cmtact', tag);
+                                    results.push('F:' + tag);
+                                    followedThis = true;
+                                }
+                            }
+                        }
+
+                        if (likedThis || followedThis) {
+                            processedComments++;
+                        }
+                    }
+
+                    return results;
+                }", new { batchId, doLike, doFollow, maxCount = maxVisibleCommentsPerPost }) ?? Array.Empty<string>();
+            }
+            catch
+            {
+                return (0, 0);
+            }
+
+            foreach (var entry in targetMarkers)
+            {
+                if (sw.Elapsed.TotalSeconds >= targetSeconds) break;
+                ct.ThrowIfCancellationRequested();
+                await WaitIfPausedAsync(controller, sw, log ?? (_ => { }), ct);
+
+                bool isLike = entry.StartsWith("L:", StringComparison.Ordinal);
+                string tag = entry.Length > 2 ? entry[2..] : string.Empty;
+                if (string.IsNullOrEmpty(tag)) continue;
+
+                var btn = post.Locator($"[data-fbap-cmtact='{tag}']").First;
+                try
+                {
+                    if (await btn.CountAsync() == 0 || !await btn.IsVisibleAsync()) continue;
+                    await btn.EvaluateAsync("el => el.scrollIntoView({ behavior: 'instant', block: 'center' })");
+                    await Task.Delay(220, ct);
+                    await btn.ClickAsync(new LocatorClickOptions { Timeout = 4000 });
+
+                    if (isLike) likedComments++;
+                    else followedCommenters++;
+
+                    await DelayWithLimitAsync(Random.Shared.Next(450, 950), sw, targetSeconds, ct, controller, log);
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch
+                {
+                    // Bỏ qua nếu nút bình luận vừa ẩn/thay đổi
+                }
+                finally
+                {
+                    try { await btn.EvaluateAsync("el => el.removeAttribute('data-fbap-cmtact')", null, new LocatorEvaluateOptions { Timeout = 250 }); } catch { }
+                }
+            }
+
+            return (likedComments, followedCommenters);
+        }
+
         private static async Task<bool> TryCommentOnPostAsync(
             IPage page,
             ILocator post,
@@ -2816,13 +3060,20 @@ namespace FbAutoPoster.Services
             return idx;
         }
 
-        private static async Task DelayWithLimitAsync(int delayMs, Stopwatch sw, int targetSeconds, CancellationToken ct)
+        private static async Task DelayWithLimitAsync(
+            int delayMs,
+            Stopwatch sw,
+            int targetSeconds,
+            CancellationToken ct,
+            TaskExecutionController? controller = null,
+            Action<string>? log = null)
         {
             int remaining = delayMs;
             while (remaining > 0 && sw.Elapsed.TotalSeconds < targetSeconds)
             {
                 ct.ThrowIfCancellationRequested();
-                int step = Math.Min(500, remaining);
+                await WaitIfPausedAsync(controller, sw, log ?? (_ => { }), ct);
+                int step = Math.Min(300, remaining);
                 await Task.Delay(step, ct);
                 remaining -= step;
             }
@@ -2860,8 +3111,10 @@ namespace FbAutoPoster.Services
             UnfollowRunOptions options,
             Action<UnfollowProgress> onProgress,
             Action<string> log,
-            CancellationToken ct)
+            CancellationToken ct,
+            TaskExecutionController? controller = null)
         {
+            controller?.ReportProgress(0, options.MaxUnfollowCount, "Đang mở trình duyệt Facebook...", isIndeterminate: true);
             using var playwright = await Playwright.CreateAsync();
             await using var context = await LaunchPersistentBrowserAsync(playwright, options.BrowserChannel, headless: false, log);
             var page = context.Pages.Count > 0 ? context.Pages[0] : await context.NewPageAsync();
@@ -2875,8 +3128,9 @@ namespace FbAutoPoster.Services
                 throw new InvalidOperationException("Chưa đăng nhập Facebook. Hãy bấm 'Đăng nhập FB' trước.");
             }
 
+            controller?.ReportProgress(0, options.MaxUnfollowCount, $"Đang kiểm tra tư cách: {identity.DisplayName}...", isIndeterminate: true);
             await TrySwitchIdentityAsync(page, identity, log, ct);
-            await UnfollowFollowingOnPageAsync(page, options, onProgress, log, ct);
+            await UnfollowFollowingOnPageAsync(page, options, onProgress, log, ct, null, controller);
         }
 
         private async Task UnfollowFollowingOnPageAsync(
@@ -2885,7 +3139,8 @@ namespace FbAutoPoster.Services
             Action<UnfollowProgress> onProgress,
             Action<string> log,
             CancellationToken ct,
-            string? followingPageUrl = null)
+            string? followingPageUrl = null,
+            TaskExecutionController? controller = null)
         {
             string targetUrl = string.IsNullOrWhiteSpace(followingPageUrl)
                 ? "https://www.facebook.com/me/following"
@@ -2920,6 +3175,11 @@ namespace FbAutoPoster.Services
                     LastProcessedName = lastName,
                     StatusMessage = status
                 });
+                controller?.ReportProgress(
+                    unfollowedCount,
+                    maxCount > 0 ? maxCount : 0,
+                    status,
+                    isIndeterminate: maxCount <= 0);
             }
 
             Report(string.Empty, "Đang quét danh sách đang theo dõi...");
@@ -2927,6 +3187,7 @@ namespace FbAutoPoster.Services
             while (maxCount <= 0 || unfollowedCount < maxCount)
             {
                 ct.ThrowIfCancellationRequested();
+                await WaitIfPausedAsync(controller, null, log, ct);
 
                 var target = await TryFindNextFollowingTargetAsync(page, ++seqId);
                 if (target == null)
@@ -3004,6 +3265,7 @@ namespace FbAutoPoster.Services
                 for (int waited = 0; waited < waitMs; waited += 500)
                 {
                     ct.ThrowIfCancellationRequested();
+                    await WaitIfPausedAsync(controller, null, log, ct);
                     await Task.Delay(Math.Min(500, waitMs - waited), ct);
                 }
             }
@@ -3231,8 +3493,10 @@ namespace FbAutoPoster.Services
             LeaveGroupRunOptions options,
             Action<LeaveGroupItem, bool> onGroupCompleted,
             Action<string> log,
-            CancellationToken ct)
+            CancellationToken ct,
+            TaskExecutionController? controller = null)
         {
+            controller?.ReportProgress(0, targetGroups.Count, "Đang mở trình duyệt Facebook...", isIndeterminate: true);
             using var playwright = await Playwright.CreateAsync();
             await using var context = await LaunchPersistentBrowserAsync(playwright, options.BrowserChannel, headless: false, log);
             var page = context.Pages.Count > 0 ? context.Pages[0] : await context.NewPageAsync();
@@ -3246,19 +3510,23 @@ namespace FbAutoPoster.Services
                 throw new InvalidOperationException("Chưa đăng nhập Facebook. Hãy bấm 'Đăng nhập FB' trước.");
             }
 
+            controller?.ReportProgress(0, targetGroups.Count, $"Đang kiểm tra tư cách: {identity.DisplayName}...", isIndeterminate: true);
             await TrySwitchIdentityAsync(page, identity, log, ct);
 
             for (int i = 0; i < targetGroups.Count; i++)
             {
                 ct.ThrowIfCancellationRequested();
+                await WaitIfPausedAsync(controller, null, log, ct);
                 var group = targetGroups[i];
                 group.StatusText = "Đang vào nhóm...";
+                controller?.ReportProgress(i, targetGroups.Count, $"[{i + 1}/{targetGroups.Count}] Đang rời: {group.GroupName}");
                 log($"[{i + 1}/{targetGroups.Count}] Đang xử lý rời nhóm: {group.GroupName}");
 
                 try
                 {
                     bool actuallyLeft = await LeaveSingleGroupAsync(page, group, options.DryRun, log, ct);
                     onGroupCompleted(group, actuallyLeft);
+                    controller?.ReportProgress(i + 1, targetGroups.Count, $"[{i + 1}/{targetGroups.Count}] Xong: {group.GroupName}");
                 }
                 catch (OperationCanceledException)
                 {
@@ -3270,6 +3538,7 @@ namespace FbAutoPoster.Services
                     group.StatusText = "Lỗi";
                     log($"[{i + 1}/{targetGroups.Count}] LỖI khi rời nhóm '{group.GroupName}': {ex.Message}");
                     onGroupCompleted(group, false);
+                    controller?.ReportProgress(i + 1, targetGroups.Count, $"[{i + 1}/{targetGroups.Count}] Lỗi: {group.GroupName}");
                 }
 
                 if (i < targetGroups.Count - 1)
@@ -3282,6 +3551,8 @@ namespace FbAutoPoster.Services
                     for (int s = waitSec; s > 0; s--)
                     {
                         ct.ThrowIfCancellationRequested();
+                        await WaitIfPausedAsync(controller, null, log, ct);
+                        controller?.ReportProgress(i + 1, targetGroups.Count, $"Đang nghỉ {s}s trước nhóm {i + 2}/{targetGroups.Count}...");
                         await Task.Delay(1000, ct);
                     }
                 }
@@ -3844,8 +4115,10 @@ namespace FbAutoPoster.Services
             IReadOnlyList<VisitTargetItem> targets,
             VisitFriendsRunOptions options,
             Action<string> log,
-            CancellationToken ct)
+            CancellationToken ct,
+            TaskExecutionController? controller = null)
         {
+            controller?.ReportProgress(0, targets.Count, "Đang mở trình duyệt Facebook...", isIndeterminate: true);
             using var playwright = await Playwright.CreateAsync();
             await using var context = await LaunchPersistentBrowserAsync(playwright, options.BrowserChannel, headless: false, log);
             var page = context.Pages.Count > 0 ? context.Pages[0] : await context.NewPageAsync();
@@ -3859,6 +4132,7 @@ namespace FbAutoPoster.Services
                 throw new InvalidOperationException("Chưa đăng nhập Facebook. Hãy bấm 'Đăng nhập' trước.");
             }
 
+            controller?.ReportProgress(0, targets.Count, $"Đang kiểm tra tư cách: {identity.DisplayName}...", isIndeterminate: true);
             await TrySwitchIdentityAsync(page, identity, log, ct);
 
             int visitedCount = 0;
@@ -3867,15 +4141,18 @@ namespace FbAutoPoster.Services
             for (int i = 0; i < targets.Count; i++)
             {
                 ct.ThrowIfCancellationRequested();
+                await WaitIfPausedAsync(controller, null, log, ct);
                 var target = targets[i];
                 target.StatusText = "Đang ghé thăm...";
+                controller?.ReportProgress(i, targets.Count, $"[{i + 1}/{targets.Count}] Đang ghé tường: {target.DisplayName}");
                 log($"[{i + 1}/{targets.Count}] Đang ghé tường: {target.DisplayName} ({target.ProfileUrl})");
 
                 try
                 {
-                    int likedForProfile = await VisitSingleProfileAndLikeAsync(page, target, options, log, ct);
+                    int likedForProfile = await VisitSingleProfileAndLikeAsync(page, target, options, i + 1, targets.Count, log, ct, controller);
                     visitedCount++;
                     totalLikes += likedForProfile;
+                    controller?.ReportProgress(i + 1, targets.Count, $"[{i + 1}/{targets.Count}] Xong: {target.DisplayName} (Like: {likedForProfile})");
                 }
                 catch (OperationCanceledException)
                 {
@@ -3886,6 +4163,7 @@ namespace FbAutoPoster.Services
                 {
                     target.StatusText = "Lỗi";
                     log($"[{i + 1}/{targets.Count}] LỖI khi ghé '{target.DisplayName}': {ex.Message}");
+                    controller?.ReportProgress(i + 1, targets.Count, $"[{i + 1}/{targets.Count}] Lỗi: {target.DisplayName}");
                 }
 
                 if (i < targets.Count - 1)
@@ -3897,6 +4175,8 @@ namespace FbAutoPoster.Services
                     for (int s = waitSec; s > 0; s--)
                     {
                         ct.ThrowIfCancellationRequested();
+                        await WaitIfPausedAsync(controller, null, log, ct);
+                        controller?.ReportProgress(i + 1, targets.Count, $"Đang nghỉ {s}s trước người {i + 2}/{targets.Count}...");
                         await Task.Delay(1000, ct);
                     }
                 }
@@ -3909,8 +4189,11 @@ namespace FbAutoPoster.Services
             IPage page,
             VisitTargetItem target,
             VisitFriendsRunOptions options,
+            int profileIndex,
+            int totalProfiles,
             Action<string> log,
-            CancellationToken ct)
+            CancellationToken ct,
+            TaskExecutionController? controller = null)
         {
             await page.GotoAsync(target.ProfileUrl, new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 60000 });
             await Task.Delay(3000, ct);
@@ -3931,6 +4214,7 @@ namespace FbAutoPoster.Services
             while (likedCount < likesGoal && inspected < maxPostsToInspect)
             {
                 ct.ThrowIfCancellationRequested();
+                await WaitIfPausedAsync(controller, null, log, ct);
 
                 var postLocator = await TryFindNextUnstrolledPostAsync(page, ++postCounter);
                 if (postLocator == null)
@@ -3960,11 +4244,13 @@ namespace FbAutoPoster.Services
                 }
 
                 await Task.Delay(Random.Shared.Next(1000, 1800), ct);
+                await WaitIfPausedAsync(controller, null, log, ct);
 
                 if (options.DryRun)
                 {
                     likedCount++;
                     target.StatusText = $"[Dry Run] Tìm thấy {likedCount}/{likesGoal} bài";
+                    controller?.ReportProgress(profileIndex - 1, totalProfiles, $"[{profileIndex}/{totalProfiles}] {target.DisplayName} — Dry Run ({likedCount}/{likesGoal} bài)");
                     log($"  [Bài #{inspected}] [Dry Run] Tìm thấy bài viết (KHÔNG bấm Like thật).");
                 }
                 else
@@ -3973,6 +4259,7 @@ namespace FbAutoPoster.Services
                     {
                         likedCount++;
                         target.StatusText = $"Đang Like ({likedCount}/{likesGoal})";
+                        controller?.ReportProgress(profileIndex - 1, totalProfiles, $"[{profileIndex}/{totalProfiles}] {target.DisplayName} — Đã Like {likedCount}/{likesGoal}");
                         log($"  [Bài #{inspected}] ✓ Đã Like ({likedCount}/{likesGoal}).");
 
                         if (likedCount < likesGoal)
@@ -3983,6 +4270,7 @@ namespace FbAutoPoster.Services
                             for (int w = 0; w < waitMs; w += 500)
                             {
                                 ct.ThrowIfCancellationRequested();
+                                await WaitIfPausedAsync(controller, null, log, ct);
                                 await Task.Delay(Math.Min(500, waitMs - w), ct);
                             }
                         }

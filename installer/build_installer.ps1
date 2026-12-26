@@ -62,14 +62,14 @@ if (-not $iscc) {
     exit 2
 }
 
-Write-Host "[3/3] Dang nen va tao bo cai dat AutoPoster_Setup_v1.0.0.exe..." -ForegroundColor Yellow
+Write-Host "[3/3] Dang nen va tao bo cai dat Setup.exe..." -ForegroundColor Yellow
 & $iscc $IssPath
 if ($LASTEXITCODE -ne 0) {
     Write-Host "[LOI] Bien dich Inno Setup that bai." -ForegroundColor Red
     exit 1
 }
 
-$setupExe = Get-ChildItem -Path $InstallerDir -Filter "AutoPoster_Setup_*.exe" | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+$setupExe = Get-ChildItem -Path $InstallerDir -Filter "*_Setup_v*.exe" | Sort-Object LastWriteTime -Descending | Select-Object -First 1
 $sizeMb = [Math]::Round($setupExe.Length / 1MB, 2)
 Write-Host "`n=== HOAN TAT DONG GOI CAI DAT ===" -ForegroundColor Green
 Write-Host "File cai dat: $($setupExe.FullName) ($sizeMb MB)" -ForegroundColor Cyan

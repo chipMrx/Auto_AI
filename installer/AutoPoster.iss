@@ -1,6 +1,7 @@
 ; Inno Setup 6/7 Script for Auto Poster (Self-Contained .NET 8 x64 + Playwright)
 #define MyAppName "Auto Poster"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.0.1"
+#define MyAppReleaseTitle "facebook-auto"
 #define MyAppPublisher "Auto Poster"
 #define MyAppExeName "FbAutoPoster.exe"
 #define PublishDir "..\dist\publish\win-x64"
@@ -9,7 +10,7 @@
 AppId={{8F5E3B4A-91D4-4C27-A6B8-4D9E2E51C7A1}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
-AppVerName={#MyAppName} {#MyAppVersion}
+AppVerName={#MyAppReleaseTitle} v{#MyAppVersion} ({#MyAppName})
 AppPublisher={#MyAppPublisher}
 DefaultDirName={autopf}\{#MyAppName}
 DefaultGroupName={#MyAppName}
@@ -19,7 +20,7 @@ PrivilegesRequiredOverridesAllowed=dialog
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=..\dist\installer
-OutputBaseFilename=AutoPoster_Setup_v{#MyAppVersion}
+OutputBaseFilename={#MyAppReleaseTitle}_Setup_v{#MyAppVersion}
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern

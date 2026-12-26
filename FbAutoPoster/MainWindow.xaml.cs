@@ -221,20 +221,18 @@ namespace FbAutoPoster
         }
 
         // ==========================================
-        // GIỚI HẠN KÍCH THƯỚC CỬA SỔ TỐI ĐA 1024x600 & VỪA MÀN HÌNH LAPTOP
+        // KÍCH THƯỚC KHỞI ĐỘNG GỌN 1024x600 (VẪN CHO KÉO GIÃN & PHÓNG TO TỰ DO)
         // ==========================================
         private void ApplySafeWindowBounds()
         {
             var workArea = SystemParameters.WorkArea;
-            double maxW = Math.Min(1024, Math.Max(640, workArea.Width - 8));
-            double maxH = Math.Min(600, Math.Max(440, workArea.Height - 8));
+            double startW = Math.Min(1024, Math.Max(640, workArea.Width - 8));
+            double startH = Math.Min(600, Math.Max(440, workArea.Height - 8));
 
-            MaxWidth = maxW;
-            MaxHeight = maxH;
-            MinWidth = Math.Min(MinWidth, maxW);
-            MinHeight = Math.Min(MinHeight, maxH);
-            Width = maxW;
-            Height = maxH;
+            MinWidth = Math.Min(MinWidth, startW);
+            MinHeight = Math.Min(MinHeight, startH);
+            Width = startW;
+            Height = startH;
         }
 
         // ==========================================
@@ -705,6 +703,7 @@ namespace FbAutoPoster
                 _autoPosterView = new AutoPosterView();
                 _autoPosterView.BusyStateChanged += _ => UpdateRunningIndicators();
                 _autoPosterView.SelectedIdentityChanged += _ => UpdateDetailSyncButtonTooltip();
+                _autoPosterView.ProgressChanged += _ => UpdateRunningIndicators();
             }
 
             MainContentHost.Content = _autoPosterView;
@@ -718,6 +717,7 @@ namespace FbAutoPoster
                 _strollView = new StrollView();
                 _strollView.BusyStateChanged += _ => UpdateRunningIndicators();
                 _strollView.SelectedIdentityChanged += _ => UpdateDetailSyncButtonTooltip();
+                _strollView.ProgressChanged += _ => UpdateRunningIndicators();
             }
 
             MainContentHost.Content = _strollView;
@@ -731,6 +731,7 @@ namespace FbAutoPoster
                 _unfollowView = new UnfollowView();
                 _unfollowView.BusyStateChanged += _ => UpdateRunningIndicators();
                 _unfollowView.SelectedIdentityChanged += _ => UpdateDetailSyncButtonTooltip();
+                _unfollowView.ProgressChanged += _ => UpdateRunningIndicators();
             }
 
             MainContentHost.Content = _unfollowView;
@@ -744,6 +745,7 @@ namespace FbAutoPoster
                 _leaveGroupsView = new LeaveGroupsView();
                 _leaveGroupsView.BusyStateChanged += _ => UpdateRunningIndicators();
                 _leaveGroupsView.SelectedIdentityChanged += _ => UpdateDetailSyncButtonTooltip();
+                _leaveGroupsView.ProgressChanged += _ => UpdateRunningIndicators();
             }
 
             MainContentHost.Content = _leaveGroupsView;
@@ -757,6 +759,7 @@ namespace FbAutoPoster
                 _visitFriendsView = new VisitFriendsView();
                 _visitFriendsView.BusyStateChanged += _ => UpdateRunningIndicators();
                 _visitFriendsView.SelectedIdentityChanged += _ => UpdateDetailSyncButtonTooltip();
+                _visitFriendsView.ProgressChanged += _ => UpdateRunningIndicators();
             }
 
             MainContentHost.Content = _visitFriendsView;
@@ -795,25 +798,38 @@ namespace FbAutoPoster
                 bool leaveGroupsBusy = _leaveGroupsView?.IsBusy == true;
                 bool ttsBusy = _ttsView?.IsBusy == true;
 
-                UpdateFeatureCardStatus(_autoPosterFeature, autoPosterBusy);
-                UpdateFeatureCardStatus(_strollFeature, strollBusy);
-                UpdateFeatureCardStatus(_visitFriendsFeature, visitFriendsBusy);
-                UpdateFeatureCardStatus(_unfollowFeature, unfollowBusy);
-                UpdateFeatureCardStatus(_leaveGroupsFeature, leaveGroupsBusy);
-                UpdateFeatureCardStatus(_ttsFeature, ttsBusy);
+                UpdateFeatureCardStatus(_autoPosterFeature, autoPosterBusy, _autoPosterView?.IsPaused == true, _autoPosterView?.CurrentProgress);
+                UpdateFeatureCardStatus(_strollFeature, strollBusy, _strollView?.IsPaused == true, _strollView?.CurrentProgress);
+                UpdateFeatureCardStatus(_visitFriendsFeature, visitFriendsBusy, _visitFriendsView?.IsPaused == true, _visitFriendsView?.CurrentProgress);
+                UpdateFeatureCardStatus(_unfollowFeature, unfollowBusy, _unfollowView?.IsPaused == true, _unfollowView?.CurrentProgress);
+                UpdateFeatureCardStatus(_leaveGroupsFeature, leaveGroupsBusy, _leaveGroupsView?.IsPaused == true, _leaveGroupsView?.CurrentProgress);
+                UpdateFeatureCardStatus(_ttsFeature, ttsBusy, false, null);
+
+                string FormatTaskTag(string name, bool isPaused, TaskProgressSnapshot? snap)
+                {
+                    string progress = snap != null && snap.Total > 0
+                        ? $" {snap.Current}/{snap.Total}"
+                        : (snap != null && snap.Current > 0 ? $" ({snap.Current})" : string.Empty);
+                    return isPaused ? $"{name}{progress} [Tạm dừng]" : $"{name}{progress}";
+                }
 
                 var runningNames = new List<string>();
                 if (_isMenuBusy) runningNames.Add("Tài khoản/Đồng bộ");
-                if (autoPosterBusy) runningNames.Add("Auto Poster");
-                if (strollBusy) runningNames.Add("Đi dạo");
-                if (visitFriendsBusy) runningNames.Add("Ghé thăm & Like");
-                if (unfollowBusy) runningNames.Add("Unfollow");
-                if (leaveGroupsBusy) runningNames.Add("Rời nhóm");
+                if (autoPosterBusy) runningNames.Add(FormatTaskTag("Auto Poster", _autoPosterView?.IsPaused == true, _autoPosterView?.CurrentProgress));
+                if (strollBusy) runningNames.Add(FormatTaskTag("Đi dạo", _strollView?.IsPaused == true, _strollView?.CurrentProgress));
+                if (visitFriendsBusy) runningNames.Add(FormatTaskTag("Ghé thăm & Like", _visitFriendsView?.IsPaused == true, _visitFriendsView?.CurrentProgress));
+                if (unfollowBusy) runningNames.Add(FormatTaskTag("Unfollow", _unfollowView?.IsPaused == true, _unfollowView?.CurrentProgress));
+                if (leaveGroupsBusy) runningNames.Add(FormatTaskTag("Rời nhóm", _leaveGroupsView?.IsPaused == true, _leaveGroupsView?.CurrentProgress));
                 if (ttsBusy) runningNames.Add("Text to Speech");
 
                 if (runningNames.Count > 0)
                 {
-                    TxtRunningStatus.Text = $"● {string.Join(" & ", runningNames)} đang chạy...";
+                    bool anyPaused = (_autoPosterView?.IsPaused == true)
+                                     || (_strollView?.IsPaused == true)
+                                     || (_visitFriendsView?.IsPaused == true)
+                                     || (_unfollowView?.IsPaused == true)
+                                     || (_leaveGroupsView?.IsPaused == true);
+                    TxtRunningStatus.Text = $"{(anyPaused ? "⏸" : "●")} {string.Join(" & ", runningNames)}";
                     BadgeRunningStatus.Visibility = Visibility.Visible;
                 }
                 else
@@ -825,13 +841,14 @@ namespace FbAutoPoster
             });
         }
 
-        private static void UpdateFeatureCardStatus(FeatureItem feature, bool isBusy)
+        private static void UpdateFeatureCardStatus(FeatureItem feature, bool isBusy, bool isPaused, TaskProgressSnapshot? snap)
         {
             if (isBusy)
             {
-                feature.StatusText = "Đang chạy...";
-                feature.StatusBackground = "#FEF3C7";
-                feature.StatusForeground = "#B45309";
+                string progressSuffix = snap != null && snap.Total > 0 ? $" ({snap.Current}/{snap.Total})" : string.Empty;
+                feature.StatusText = isPaused ? $"Tạm dừng{progressSuffix}" : $"Đang chạy{progressSuffix}";
+                feature.StatusBackground = isPaused ? "#DBEAFE" : "#FEF3C7";
+                feature.StatusForeground = isPaused ? "#1D4ED8" : "#B45309";
             }
             else if (feature.IsEnabled)
             {

@@ -7,6 +7,7 @@ using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
 using FbAutoPoster.Models;
 using FbAutoPoster.Services;
 using Microsoft.Win32;
@@ -30,11 +31,15 @@ namespace FbAutoPoster.Views
         private string _currentSourceFolder = string.Empty;
         private Point _dragStartPoint;
         private CancellationTokenSource? _cts;
+        private TaskExecutionController? _execController;
         private bool _isLoadingData;
 
         public bool IsBusy { get; private set; }
+        public bool IsPaused => _execController?.IsPaused == true;
+        public TaskProgressSnapshot? CurrentProgress => _execController?.LastSnapshot;
         public event Action<bool>? BusyStateChanged;
         public event Action<PostingIdentity?>? SelectedIdentityChanged;
+        public event Action<TaskProgressSnapshot>? ProgressChanged;
 
         public PostingIdentity? GetSelectedIdentity() => CboIdentity.SelectedItem as PostingIdentity;
 
@@ -115,6 +120,7 @@ namespace FbAutoPoster.Views
 
         public void CancelRunningOperation()
         {
+            _execController?.Resume();
             _cts?.Cancel();
         }
 
@@ -536,6 +542,14 @@ namespace FbAutoPoster.Views
 
             foreach (var g in selectedGroups) g.LastPostStatus = string.Empty;
 
+            _execController = new TaskExecutionController();
+            _execController.ProgressChanged += snap =>
+            {
+                ProgressTracker.UpdateFromSnapshot(snap);
+                ProgressChanged?.Invoke(snap);
+            };
+            _execController.PauseStateChanged += paused => UpdatePauseButtonVisual(paused);
+
             SetBusyState(true);
             _cts = new CancellationTokenSource();
             try
@@ -551,36 +565,70 @@ namespace FbAutoPoster.Views
                     maxDelay,
                     dryRun,
                     AppendLog,
-                    _cts.Token);
+                    _cts.Token,
+                    _execController);
 
+                ProgressTracker.SetCompleted($"Hoàn tất đăng bài ({selectedGroups.Count} nhóm).", selectedGroups.Count, selectedGroups.Count);
                 AppendLog("=== HOÀN TẤT CHIẾN DỊCH ĐĂNG BÀI ===");
             }
             catch (OperationCanceledException)
             {
+                ProgressTracker.SetStopped("Đã dừng chiến dịch đăng bài.");
                 AppendLog("=== ĐÃ DỪNG THEO YÊU CẦU NGƯỜI DÙNG ===");
             }
             catch (Exception ex)
             {
+                ProgressTracker.SetError(ex.Message);
                 AppendLog($"LỖI NGHIÊM TRỌNG: {ex.Message}");
                 MessageBox.Show(ex.Message, "Lỗi khi đăng bài", MessageBoxButton.OK, MessageBoxImage.Error);
             }
             finally
             {
+                _execController = null;
                 SetBusyState(false);
             }
         }
 
+        private void BtnPausePost_Click(object sender, RoutedEventArgs e)
+        {
+            if (_execController == null) return;
+            bool paused = _execController.TogglePause();
+            AppendLog(paused ? "⏸ Đã yêu cầu tạm dừng (sẽ dừng ngay tại bước an toàn kế tiếp)..." : "▶ Tiếp tục đăng bài...");
+        }
+
         private void BtnStopPost_Click(object sender, RoutedEventArgs e)
         {
+            _execController?.Resume();
             _cts?.Cancel();
             AppendLog("Đang gửi tín hiệu dừng khẩn cấp...");
+        }
+
+        private void UpdatePauseButtonVisual(bool isPaused)
+        {
+            Dispatcher.Invoke(() =>
+            {
+                if (isPaused)
+                {
+                    BtnPausePost.Content = "▶ Tiếp tục";
+                    BtnPausePost.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#2563EB"));
+                    BtnPausePost.BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#2563EB"));
+                }
+                else
+                {
+                    BtnPausePost.Content = "⏸ Tạm dừng";
+                    BtnPausePost.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#D97706"));
+                    BtnPausePost.BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#D97706"));
+                }
+            });
         }
 
         private void SetBusyState(bool isBusy)
         {
             IsBusy = isBusy;
             BtnStartPost.IsEnabled = !isBusy;
+            BtnPausePost.IsEnabled = isBusy;
             BtnStopPost.IsEnabled = isBusy;
+            if (!isBusy) UpdatePauseButtonVisual(false);
             BusyStateChanged?.Invoke(isBusy);
         }
 

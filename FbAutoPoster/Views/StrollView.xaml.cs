@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 using FbAutoPoster.Models;
 using FbAutoPoster.Services;
 
@@ -19,11 +20,15 @@ namespace FbAutoPoster.Views
         private readonly ObservableCollection<StrollGroupItem> _allGroups = new();
 
         private CancellationTokenSource? _cts;
+        private TaskExecutionController? _execController;
         private bool _isLoadingData;
 
         public bool IsBusy { get; private set; }
+        public bool IsPaused => _execController?.IsPaused == true;
+        public TaskProgressSnapshot? CurrentProgress => _execController?.LastSnapshot;
         public event Action<bool>? BusyStateChanged;
         public event Action<PostingIdentity?>? SelectedIdentityChanged;
+        public event Action<TaskProgressSnapshot>? ProgressChanged;
 
         public PostingIdentity? GetSelectedIdentity() => CboIdentity.SelectedItem as PostingIdentity;
 
@@ -43,6 +48,7 @@ namespace FbAutoPoster.Views
 
         public void CancelRunningOperation()
         {
+            _execController?.Resume();
             _cts?.Cancel();
         }
 
@@ -77,10 +83,13 @@ namespace FbAutoPoster.Views
                 TxtMinMinutes.Text = config.MinMinutesPerGroup.ToString();
                 TxtMaxMinutes.Text = config.MaxMinutesPerGroup.ToString();
                 TxtMaxPosts.Text = config.MaxPostsPerGroup.ToString();
+                TxtCommentMinPosts.Text = Math.Max(1, config.CommentEveryMinPosts).ToString();
+                TxtCommentMaxPosts.Text = Math.Max(Math.Max(1, config.CommentEveryMinPosts), config.CommentEveryMaxPosts).ToString();
                 TxtMinPostDelay.Text = config.MinPostDelaySeconds.ToString();
                 TxtMaxPostDelay.Text = config.MaxPostDelaySeconds.ToString();
                 TxtMinGroupDelay.Text = config.MinGroupDelaySeconds.ToString();
                 TxtMaxGroupDelay.Text = config.MaxGroupDelaySeconds.ToString();
+                ChkInteractVisibleComments.IsChecked = config.InteractVisibleComments;
                 SelectBrowserCombo(string.IsNullOrWhiteSpace(config.PreferredBrowserChannel)
                     ? workspace.PreferredBrowserChannel
                     : config.PreferredBrowserChannel);
@@ -138,6 +147,8 @@ namespace FbAutoPoster.Views
             int minMin = ParseIntOrDefault(TxtMinMinutes.Text, 3, 1);
             int maxMin = Math.Max(minMin, ParseIntOrDefault(TxtMaxMinutes.Text, 5, minMin));
             int maxPosts = ParseIntOrDefault(TxtMaxPosts.Text, 10, 1);
+            int cmtMinPosts = ParseIntOrDefault(TxtCommentMinPosts.Text, 2, 1);
+            int cmtMaxPosts = Math.Max(cmtMinPosts, ParseIntOrDefault(TxtCommentMaxPosts.Text, 4, cmtMinPosts));
             int minPostDelay = ParseIntOrDefault(TxtMinPostDelay.Text, 5, 1);
             int maxPostDelay = Math.Max(minPostDelay, ParseIntOrDefault(TxtMaxPostDelay.Text, 12, minPostDelay));
             int minGroupDelay = ParseIntOrDefault(TxtMinGroupDelay.Text, 15, 3);
@@ -168,10 +179,13 @@ namespace FbAutoPoster.Views
                 MinMinutesPerGroup = minMin,
                 MaxMinutesPerGroup = maxMin,
                 MaxPostsPerGroup = maxPosts,
+                CommentEveryMinPosts = cmtMinPosts,
+                CommentEveryMaxPosts = cmtMaxPosts,
                 MinPostDelaySeconds = minPostDelay,
                 MaxPostDelaySeconds = maxPostDelay,
                 MinGroupDelaySeconds = minGroupDelay,
                 MaxGroupDelaySeconds = maxGroupDelay,
+                InteractVisibleComments = ChkInteractVisibleComments.IsChecked == true,
                 PreferredBrowserChannel = GetSelectedBrowserChannel(),
                 GroupSettings = mergedSettings.Values.ToList()
             };
@@ -320,6 +334,8 @@ namespace FbAutoPoster.Views
             int minMin = ParseIntOrDefault(TxtMinMinutes.Text, 3, 1);
             int maxMin = Math.Max(minMin, ParseIntOrDefault(TxtMaxMinutes.Text, 5, minMin));
             int maxPosts = ParseIntOrDefault(TxtMaxPosts.Text, 10, 1);
+            int cmtMinPosts = ParseIntOrDefault(TxtCommentMinPosts.Text, 2, 1);
+            int cmtMaxPosts = Math.Max(cmtMinPosts, ParseIntOrDefault(TxtCommentMaxPosts.Text, 4, cmtMinPosts));
             int minPostDelay = ParseIntOrDefault(TxtMinPostDelay.Text, 5, 1);
             int maxPostDelay = Math.Max(minPostDelay, ParseIntOrDefault(TxtMaxPostDelay.Text, 12, minPostDelay));
             int minGroupDelay = ParseIntOrDefault(TxtMinGroupDelay.Text, 15, 3);
@@ -335,48 +351,92 @@ namespace FbAutoPoster.Views
                 MinMinutesPerGroup = minMin,
                 MaxMinutesPerGroup = maxMin,
                 MaxPostsPerGroup = maxPosts,
+                CommentEveryMinPosts = cmtMinPosts,
+                CommentEveryMaxPosts = cmtMaxPosts,
                 MinPostDelaySeconds = minPostDelay,
                 MaxPostDelaySeconds = maxPostDelay,
                 MinGroupDelaySeconds = minGroupDelay,
                 MaxGroupDelaySeconds = maxGroupDelay,
+                InteractVisibleComments = ChkInteractVisibleComments.IsChecked == true,
                 DryRun = dryRun,
                 Comments = comments
             };
+
+            _execController = new TaskExecutionController();
+            _execController.ProgressChanged += snap =>
+            {
+                ProgressTracker.UpdateFromSnapshot(snap);
+                ProgressChanged?.Invoke(snap);
+            };
+            _execController.PauseStateChanged += paused => UpdatePauseButtonVisual(paused);
 
             SetBusyState(true);
             _cts = new CancellationTokenSource();
             try
             {
                 AppendLog($"=== BẮT ĐẦU ĐI DẠO {(dryRun ? "(DRY RUN) " : "")}| Tư cách: {identity.DisplayName} | {selectedGroups.Count} nhóm | {minMin}-{maxMin} phút hoặc {maxPosts} bài/nhóm ===");
-                await _fbService.StrollGroupsAsync(identity, selectedGroups, options, AppendLog, _cts.Token);
+                await _fbService.StrollGroupsAsync(identity, selectedGroups, options, AppendLog, _cts.Token, _execController);
+                ProgressTracker.SetCompleted($"Hoàn tất đi dạo ({selectedGroups.Count} nhóm).", selectedGroups.Count, selectedGroups.Count);
                 AppendLog("=== HOÀN TẤT CHIẾN DỊCH ĐI DẠO ===");
             }
             catch (OperationCanceledException)
             {
+                ProgressTracker.SetStopped("Đã dừng chiến dịch đi dạo.");
                 AppendLog("=== ĐÃ DỪNG ĐI DẠO THEO YÊU CẦU NGƯỜI DÙNG ===");
             }
             catch (Exception ex)
             {
+                ProgressTracker.SetError(ex.Message);
                 AppendLog($"LỖI NGHIÊM TRỌNG: {ex.Message}");
                 MessageBox.Show(ex.Message, "Lỗi khi đi dạo", MessageBoxButton.OK, MessageBoxImage.Error);
             }
             finally
             {
+                _execController = null;
                 SetBusyState(false);
             }
         }
 
+        private void BtnPauseStroll_Click(object sender, RoutedEventArgs e)
+        {
+            if (_execController == null) return;
+            bool paused = _execController.TogglePause();
+            AppendLog(paused ? "⏸ Đã yêu cầu tạm dừng đi dạo..." : "▶ Tiếp tục đi dạo...");
+        }
+
         private void BtnStopStroll_Click(object sender, RoutedEventArgs e)
         {
+            _execController?.Resume();
             _cts?.Cancel();
             AppendLog("Đang gửi tín hiệu dừng đi dạo...");
+        }
+
+        private void UpdatePauseButtonVisual(bool isPaused)
+        {
+            Dispatcher.Invoke(() =>
+            {
+                if (isPaused)
+                {
+                    BtnPauseStroll.Content = "▶ Tiếp tục";
+                    BtnPauseStroll.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#2563EB"));
+                    BtnPauseStroll.BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#2563EB"));
+                }
+                else
+                {
+                    BtnPauseStroll.Content = "⏸ Tạm dừng";
+                    BtnPauseStroll.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#D97706"));
+                    BtnPauseStroll.BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#D97706"));
+                }
+            });
         }
 
         private void SetBusyState(bool isBusy)
         {
             IsBusy = isBusy;
             BtnStartStroll.IsEnabled = !isBusy;
+            BtnPauseStroll.IsEnabled = isBusy;
             BtnStopStroll.IsEnabled = isBusy;
+            if (!isBusy) UpdatePauseButtonVisual(false);
             BusyStateChanged?.Invoke(isBusy);
         }
 

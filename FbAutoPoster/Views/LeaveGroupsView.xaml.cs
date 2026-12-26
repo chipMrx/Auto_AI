@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 using FbAutoPoster.Models;
 using FbAutoPoster.Services;
 
@@ -19,12 +20,16 @@ namespace FbAutoPoster.Views
         private readonly ObservableCollection<LeaveGroupItem> _allGroups = new();
 
         private CancellationTokenSource? _cts;
+        private TaskExecutionController? _execController;
         private bool _isLoadingData;
 
         public bool IsBusy { get; private set; }
+        public bool IsPaused => _execController?.IsPaused == true;
+        public TaskProgressSnapshot? CurrentProgress => _execController?.LastSnapshot;
         public int LastLeftCount { get; private set; }
         public event Action<bool>? BusyStateChanged;
         public event Action<PostingIdentity?>? SelectedIdentityChanged;
+        public event Action<TaskProgressSnapshot>? ProgressChanged;
 
         public PostingIdentity? GetSelectedIdentity() => CboIdentity.SelectedItem as PostingIdentity;
 
@@ -44,6 +49,7 @@ namespace FbAutoPoster.Views
 
         public void CancelRunningOperation()
         {
+            _execController?.Resume();
             _cts?.Cancel();
         }
 
@@ -296,6 +302,14 @@ namespace FbAutoPoster.Views
                 DryRun = dryRun
             };
 
+            _execController = new TaskExecutionController();
+            _execController.ProgressChanged += snap =>
+            {
+                ProgressTracker.UpdateFromSnapshot(snap);
+                ProgressChanged?.Invoke(snap);
+            };
+            _execController.PauseStateChanged += paused => UpdatePauseButtonVisual(paused);
+
             SetBusyState(true);
             _cts = new CancellationTokenSource();
             try
@@ -316,13 +330,15 @@ namespace FbAutoPoster.Views
                         }
                     },
                     AppendLog,
-                    _cts.Token);
+                    _cts.Token,
+                    _execController);
 
                 if (!dryRun && removeFromSaved && leftGroupIds.Count > 0)
                 {
                     RemoveLeftGroupsFromWorkspace(identity.Id, leftGroupIds);
                 }
 
+                ProgressTracker.SetCompleted($"Hoàn tất: đã rời {LastLeftCount}/{selectedGroups.Count} nhóm.", selectedGroups.Count, selectedGroups.Count);
                 AppendLog($"=== HOÀN TẤT RỜI NHÓM: Đã rời {LastLeftCount}/{selectedGroups.Count} nhóm ===");
             }
             catch (OperationCanceledException)
@@ -331,15 +347,18 @@ namespace FbAutoPoster.Views
                 {
                     RemoveLeftGroupsFromWorkspace(identity.Id, leftGroupIds);
                 }
+                ProgressTracker.SetStopped($"Đã dừng (đã rời {LastLeftCount} nhóm).");
                 AppendLog($"=== ĐÃ DỪNG RỜI NHÓM (Đã rời trước khi dừng: {LastLeftCount} nhóm) ===");
             }
             catch (Exception ex)
             {
+                ProgressTracker.SetError(ex.Message);
                 AppendLog($"LỖI NGHIÊM TRỌNG: {ex.Message}");
                 MessageBox.Show(ex.Message, "Lỗi khi rời nhóm", MessageBoxButton.OK, MessageBoxImage.Error);
             }
             finally
             {
+                _execController = null;
                 SetBusyState(false);
                 Dispatcher.Invoke(() => ApplyFilter());
             }
@@ -376,17 +395,46 @@ namespace FbAutoPoster.Views
             }
         }
 
+        private void BtnPauseLeave_Click(object sender, RoutedEventArgs e)
+        {
+            if (_execController == null) return;
+            bool paused = _execController.TogglePause();
+            AppendLog(paused ? "⏸ Đã yêu cầu tạm dừng rời nhóm..." : "▶ Tiếp tục rời nhóm...");
+        }
+
         private void BtnStopLeave_Click(object sender, RoutedEventArgs e)
         {
+            _execController?.Resume();
             _cts?.Cancel();
             AppendLog("Đang gửi tín hiệu dừng rời nhóm...");
+        }
+
+        private void UpdatePauseButtonVisual(bool isPaused)
+        {
+            Dispatcher.Invoke(() =>
+            {
+                if (isPaused)
+                {
+                    BtnPauseLeave.Content = "▶ Tiếp tục";
+                    BtnPauseLeave.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#2563EB"));
+                    BtnPauseLeave.BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#2563EB"));
+                }
+                else
+                {
+                    BtnPauseLeave.Content = "⏸ Tạm dừng";
+                    BtnPauseLeave.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#D97706"));
+                    BtnPauseLeave.BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#D97706"));
+                }
+            });
         }
 
         private void SetBusyState(bool isBusy)
         {
             IsBusy = isBusy;
             BtnStartLeave.IsEnabled = !isBusy;
+            BtnPauseLeave.IsEnabled = isBusy;
             BtnStopLeave.IsEnabled = isBusy;
+            if (!isBusy) UpdatePauseButtonVisual(false);
             BusyStateChanged?.Invoke(isBusy);
         }
 

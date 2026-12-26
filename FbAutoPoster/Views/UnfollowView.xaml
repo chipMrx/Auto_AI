@@ -1,13 +1,15 @@
 <UserControl x:Class="FbAutoPoster.Views.UnfollowView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ctrl="clr-namespace:FbAutoPoster.Controls"
              Background="#F3F4F6">
 
     <Grid Margin="8">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
-            <RowDefinition Height="84"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="72"/>
         </Grid.RowDefinitions>
 
         <!-- HÀNG THỐNG KÊ NHANH -->
@@ -69,14 +71,19 @@
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="5"/>
+                                <ColumnDefinition Width="4"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="4"/>
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
-                            <Button x:Name="BtnStartUnfollow" Grid.Column="0" Content="BẮT ĐẦU UNFOLLOW TOÀN BỘ"
-                                    Click="BtnStartUnfollow_Click" Height="34"
-                                    Background="#DC2626" BorderBrush="#DC2626" Foreground="White" FontWeight="Bold" FontSize="12"/>
-                            <Button x:Name="BtnStopUnfollow" Grid.Column="2" Content="DỪNG" Width="60" Height="34"
-                                    Click="BtnStopUnfollow_Click" IsEnabled="False" FontSize="11.5"
+                            <Button x:Name="BtnStartUnfollow" Grid.Column="0" Content="BẮT ĐẦU UNFOLLOW"
+                                    Click="BtnStartUnfollow_Click" Height="34" Padding="4,2"
+                                    Background="#DC2626" BorderBrush="#DC2626" Foreground="White" FontWeight="Bold" FontSize="11.5"/>
+                            <Button x:Name="BtnPauseUnfollow" Grid.Column="2" Content="⏸ Tạm dừng" Width="84" Height="34" Padding="4,2"
+                                    Click="BtnPauseUnfollow_Click" IsEnabled="False" FontSize="11"
+                                    Background="#D97706" BorderBrush="#D97706" Foreground="White" FontWeight="Bold"/>
+                            <Button x:Name="BtnStopUnfollow" Grid.Column="4" Content="DỪNG" Width="54" Height="34" Padding="2,2"
+                                    Click="BtnStopUnfollow_Click" IsEnabled="False" FontSize="11"
                                     Background="#374151" BorderBrush="#374151" Foreground="White" FontWeight="Bold"/>
                         </Grid>
                     </StackPanel>
@@ -169,8 +176,11 @@
             </Grid>
         </Grid>
 
+        <!-- THANH TIẾN TRÌNH HIỆN TẠI -->
+        <ctrl:TaskProgressBar x:Name="ProgressTracker" Grid.Row="2" Margin="0,6,0,0"/>
+
         <!-- NHẬT KÝ HOẠT ĐỘNG -->
-        <Border Grid.Row="2" Background="White" BorderBrush="#E5E7EB" BorderThickness="1" CornerRadius="8" Padding="6" Margin="0,8,0,0">
+        <Border Grid.Row="3" Background="White" BorderBrush="#E5E7EB" BorderThickness="1" CornerRadius="8" Padding="6" Margin="0,6,0,0">
             <DockPanel>
                 <DockPanel DockPanel.Dock="Top" Margin="0,0,0,3">
                     <TextBlock Text="NHẬT KÝ UNFOLLOW" FontWeight="Bold" FontSize="11" Foreground="#374151" VerticalAlignment="Center"/>

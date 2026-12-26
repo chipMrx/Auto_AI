@@ -106,10 +106,13 @@ namespace FbAutoPoster.Models
         public int MinMinutesPerGroup { get; set; } = 3;
         public int MaxMinutesPerGroup { get; set; } = 5;
         public int MaxPostsPerGroup { get; set; } = 10;
+        public int CommentEveryMinPosts { get; set; } = 2;
+        public int CommentEveryMaxPosts { get; set; } = 4;
         public int MinPostDelaySeconds { get; set; } = 5;
         public int MaxPostDelaySeconds { get; set; } = 12;
         public int MinGroupDelaySeconds { get; set; } = 15;
         public int MaxGroupDelaySeconds { get; set; } = 35;
+        public bool InteractVisibleComments { get; set; } = true;
         public string PreferredBrowserChannel { get; set; } = "chrome";
         public List<StrollGroupSetting> GroupSettings { get; set; } = new();
     }
@@ -120,10 +123,13 @@ namespace FbAutoPoster.Models
         public int MinMinutesPerGroup { get; set; } = 3;
         public int MaxMinutesPerGroup { get; set; } = 5;
         public int MaxPostsPerGroup { get; set; } = 10;
+        public int CommentEveryMinPosts { get; set; } = 2;
+        public int CommentEveryMaxPosts { get; set; } = 4;
         public int MinPostDelaySeconds { get; set; } = 5;
         public int MaxPostDelaySeconds { get; set; } = 12;
         public int MinGroupDelaySeconds { get; set; } = 15;
         public int MaxGroupDelaySeconds { get; set; } = 35;
+        public bool InteractVisibleComments { get; set; } = true;
         public bool DryRun { get; set; }
         public List<string> Comments { get; set; } = new();
     }

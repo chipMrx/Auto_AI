@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 using FbAutoPoster.Models;
 using FbAutoPoster.Services;
 
@@ -19,13 +20,17 @@ namespace FbAutoPoster.Views
         private readonly ObservableCollection<VisitTargetItem> _allTargets = new();
 
         private CancellationTokenSource? _cts;
+        private TaskExecutionController? _execController;
         private bool _isLoadingData;
 
         public bool IsBusy { get; private set; }
+        public bool IsPaused => _execController?.IsPaused == true;
+        public TaskProgressSnapshot? CurrentProgress => _execController?.LastSnapshot;
         public int LastTotalLikes { get; private set; }
         public int LastVisitedCount { get; private set; }
         public event Action<bool>? BusyStateChanged;
         public event Action<PostingIdentity?>? SelectedIdentityChanged;
+        public event Action<TaskProgressSnapshot>? ProgressChanged;
 
         public PostingIdentity? GetSelectedIdentity() => CboIdentity.SelectedItem as PostingIdentity;
 
@@ -45,6 +50,7 @@ namespace FbAutoPoster.Views
 
         public void CancelRunningOperation()
         {
+            _execController?.Resume();
             _cts?.Cancel();
         }
 
@@ -421,6 +427,14 @@ namespace FbAutoPoster.Views
             }
 
             SaveCurrentConfig();
+            _execController = new TaskExecutionController();
+            _execController.ProgressChanged += snap =>
+            {
+                ProgressTracker.UpdateFromSnapshot(snap);
+                ProgressChanged?.Invoke(snap);
+            };
+            _execController.PauseStateChanged += paused => UpdatePauseButtonVisual(paused);
+
             SetBusyState(true);
             _cts = new CancellationTokenSource();
 
@@ -428,6 +442,7 @@ namespace FbAutoPoster.Views
             {
                 if (autoScanOptions != null)
                 {
+                    _execController.ReportProgress(0, 0, "Đang quét danh sách bạn bè tương tác / theo dõi...", isIndeterminate: true);
                     AppendLog($"Danh sách đang trống — tự động quét bạn bè tương tác / theo dõi trước khi ghé thăm...");
                     var scanned = await _fbService.ScanRecentContactsAsync(identity, autoScanOptions, AppendLog, _cts.Token);
                     MergeScannedTargets(scanned);
@@ -438,6 +453,7 @@ namespace FbAutoPoster.Views
                     selectedTargets = _allTargets.Where(x => x.IsSelected).ToList();
                     if (selectedTargets.Count == 0)
                     {
+                        ProgressTracker.SetIdle("Không tìm thấy hồ sơ nào từ các nguồn đã chọn.");
                         AppendLog("Không tìm thấy hồ sơ nào từ các nguồn đã chọn.");
                         return;
                     }
@@ -457,30 +473,61 @@ namespace FbAutoPoster.Views
                 };
 
                 AppendLog($"=== BẮT ĐẦU GHÉ THĂM & LIKE {(dryRun ? "(DRY RUN) " : "")}| Tư cách: {identity.DisplayName} | {selectedTargets.Count} người | {likesPerProfile} bài/người ===");
-                var (visitedCount, totalLikes) = await _fbService.VisitProfilesAndLikeAsync(identity, selectedTargets, runOpts, AppendLog, _cts.Token);
+                var (visitedCount, totalLikes) = await _fbService.VisitProfilesAndLikeAsync(identity, selectedTargets, runOpts, AppendLog, _cts.Token, _execController);
                 LastVisitedCount = visitedCount;
                 LastTotalLikes = totalLikes;
+                ProgressTracker.SetCompleted($"Hoàn tất: ghé {visitedCount}/{selectedTargets.Count} người • {totalLikes} lượt Like.", selectedTargets.Count, selectedTargets.Count);
                 AppendLog($"=== HOÀN TẤT: Đã ghé {visitedCount}/{selectedTargets.Count} người | Tổng lượt Like: {totalLikes} ===");
             }
             catch (OperationCanceledException)
             {
+                ProgressTracker.SetStopped("Đã dừng ghé thăm & Like.");
                 AppendLog("=== ĐÃ DỪNG GHÉ THĂM & LIKE THEO YÊU CẦU NGƯỜI DÙNG ===");
             }
             catch (Exception ex)
             {
+                ProgressTracker.SetError(ex.Message);
                 AppendLog($"LỖI NGHIÊM TRỌNG: {ex.Message}");
                 MessageBox.Show(ex.Message, "Lỗi khi ghé thăm & Like", MessageBoxButton.OK, MessageBoxImage.Error);
             }
             finally
             {
+                _execController = null;
                 SetBusyState(false);
             }
         }
 
+        private void BtnPauseVisit_Click(object sender, RoutedEventArgs e)
+        {
+            if (_execController == null) return;
+            bool paused = _execController.TogglePause();
+            AppendLog(paused ? "⏸ Đã yêu cầu tạm dừng ghé thăm & Like..." : "▶ Tiếp tục ghé thăm & Like...");
+        }
+
         private void BtnStopVisit_Click(object sender, RoutedEventArgs e)
         {
+            _execController?.Resume();
             _cts?.Cancel();
             AppendLog("Đang gửi tín hiệu dừng ghé thăm & Like...");
+        }
+
+        private void UpdatePauseButtonVisual(bool isPaused)
+        {
+            Dispatcher.Invoke(() =>
+            {
+                if (isPaused)
+                {
+                    BtnPauseVisit.Content = "▶ Tiếp tục";
+                    BtnPauseVisit.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#2563EB"));
+                    BtnPauseVisit.BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#2563EB"));
+                }
+                else
+                {
+                    BtnPauseVisit.Content = "⏸ Tạm dừng";
+                    BtnPauseVisit.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#D97706"));
+                    BtnPauseVisit.BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#D97706"));
+                }
+            });
         }
 
         private void SetBusyState(bool isBusy)
@@ -488,7 +535,9 @@ namespace FbAutoPoster.Views
             IsBusy = isBusy;
             BtnStartVisit.IsEnabled = !isBusy;
             BtnScanContacts.IsEnabled = !isBusy;
+            BtnPauseVisit.IsEnabled = isBusy && _execController != null;
             BtnStopVisit.IsEnabled = isBusy;
+            if (!isBusy) UpdatePauseButtonVisual(false);
             BusyStateChanged?.Invoke(isBusy);
         }
 

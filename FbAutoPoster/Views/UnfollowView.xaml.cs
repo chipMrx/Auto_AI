@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 using FbAutoPoster.Models;
 using FbAutoPoster.Services;
 
@@ -19,12 +20,16 @@ namespace FbAutoPoster.Views
         private readonly ObservableCollection<string> _processedItems = new();
 
         private CancellationTokenSource? _cts;
+        private TaskExecutionController? _execController;
         private bool _isLoadingData;
 
         public bool IsBusy { get; private set; }
+        public bool IsPaused => _execController?.IsPaused == true;
+        public TaskProgressSnapshot? CurrentProgress => _execController?.LastSnapshot;
         public int LastUnfollowedCount { get; private set; }
         public event Action<bool>? BusyStateChanged;
         public event Action<PostingIdentity?>? SelectedIdentityChanged;
+        public event Action<TaskProgressSnapshot>? ProgressChanged;
 
         public PostingIdentity? GetSelectedIdentity() => CboIdentity.SelectedItem as PostingIdentity;
 
@@ -41,6 +46,7 @@ namespace FbAutoPoster.Views
 
         public void CancelRunningOperation()
         {
+            _execController?.Resume();
             _cts?.Cancel();
         }
 
@@ -179,26 +185,38 @@ namespace FbAutoPoster.Views
                 ExcludeNames = excludes
             };
 
+            _execController = new TaskExecutionController();
+            _execController.ProgressChanged += snap =>
+            {
+                ProgressTracker.UpdateFromSnapshot(snap);
+                ProgressChanged?.Invoke(snap);
+            };
+            _execController.PauseStateChanged += paused => UpdatePauseButtonVisual(paused);
+
             SetBusyState(true);
             _cts = new CancellationTokenSource();
             try
             {
                 AppendLog($"=== BẮT ĐẦU UNFOLLOW {(dryRun ? "(DRY RUN) " : "")}| Tư cách: {identity.DisplayName} | Giới hạn: {(maxCount > 0 ? maxCount.ToString() : "Toàn bộ")} | Ngoại lệ: {excludes.Count} ===");
-                await _fbService.UnfollowAllFollowingAsync(identity, options, UpdateProgress, AppendLog, _cts.Token);
+                await _fbService.UnfollowAllFollowingAsync(identity, options, UpdateProgress, AppendLog, _cts.Token, _execController);
+                ProgressTracker.SetCompleted($"Hoàn tất Unfollow ({LastUnfollowedCount} mục).", LastUnfollowedCount, maxCount > 0 ? maxCount : LastUnfollowedCount);
             }
             catch (OperationCanceledException)
             {
+                ProgressTracker.SetStopped($"Đã dừng (đã xử lý {LastUnfollowedCount} mục).");
                 AppendLog("=== ĐÃ DỪNG UNFOLLOW THEO YÊU CẦU NGƯỜI DÙNG ===");
                 Dispatcher.Invoke(() => TxtLiveStatus.Text = "Đã dừng theo yêu cầu người dùng.");
             }
             catch (Exception ex)
             {
+                ProgressTracker.SetError(ex.Message);
                 AppendLog($"LỖI NGHIÊM TRỌNG: {ex.Message}");
                 Dispatcher.Invoke(() => TxtLiveStatus.Text = $"Lỗi: {ex.Message}");
                 MessageBox.Show(ex.Message, "Lỗi khi Unfollow", MessageBoxButton.OK, MessageBoxImage.Error);
             }
             finally
             {
+                _execController = null;
                 SetBusyState(false);
             }
         }
@@ -222,17 +240,46 @@ namespace FbAutoPoster.Views
             });
         }
 
+        private void BtnPauseUnfollow_Click(object sender, RoutedEventArgs e)
+        {
+            if (_execController == null) return;
+            bool paused = _execController.TogglePause();
+            AppendLog(paused ? "⏸ Đã yêu cầu tạm dừng Unfollow..." : "▶ Tiếp tục Unfollow...");
+        }
+
         private void BtnStopUnfollow_Click(object sender, RoutedEventArgs e)
         {
+            _execController?.Resume();
             _cts?.Cancel();
             AppendLog("Đang gửi tín hiệu dừng Unfollow...");
+        }
+
+        private void UpdatePauseButtonVisual(bool isPaused)
+        {
+            Dispatcher.Invoke(() =>
+            {
+                if (isPaused)
+                {
+                    BtnPauseUnfollow.Content = "▶ Tiếp tục";
+                    BtnPauseUnfollow.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#2563EB"));
+                    BtnPauseUnfollow.BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#2563EB"));
+                }
+                else
+                {
+                    BtnPauseUnfollow.Content = "⏸ Tạm dừng";
+                    BtnPauseUnfollow.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#D97706"));
+                    BtnPauseUnfollow.BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#D97706"));
+                }
+            });
         }
 
         private void SetBusyState(bool isBusy)
         {
             IsBusy = isBusy;
             BtnStartUnfollow.IsEnabled = !isBusy;
+            BtnPauseUnfollow.IsEnabled = isBusy;
             BtnStopUnfollow.IsEnabled = isBusy;
+            if (!isBusy) UpdatePauseButtonVisual(false);
             BusyStateChanged?.Invoke(isBusy);
         }
 
