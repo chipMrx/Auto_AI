@@ -175,7 +175,8 @@
                             <TextBlock Text="2. CẤU HÌNH GHÉ THĂM &amp; LIKE" FontWeight="Bold" FontSize="12" Foreground="#111827" Margin="0,0,0,6"/>
 
                             <TextBlock Text="Tư cách thực hiện (Cá nhân / Fanpage):" FontWeight="SemiBold" FontSize="11.5" Foreground="#374151" Margin="0,0,0,3"/>
-                            <ComboBox x:Name="CboIdentity" DisplayMemberPath="DisplayName" Height="26" VerticalContentAlignment="Center" FontSize="11.5" Margin="0,0,0,8"/>
+                            <ComboBox x:Name="CboIdentity" DisplayMemberPath="DisplayName" Height="26" VerticalContentAlignment="Center" FontSize="11.5" Margin="0,0,0,8"
+                                      SelectionChanged="CboIdentity_SelectionChanged"/>
 
                             <!-- Nguồn quét danh sách -->
                             <Border Background="#F5F3FF" BorderBrush="#DDD6FE" BorderThickness="1" CornerRadius="6" Padding="8" Margin="0,0,0,8">

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Text.Json.Serialization;
 
@@ -113,10 +114,81 @@ namespace FbAutoPoster.Models
     {
         public List<PostingIdentity> Identities { get; set; } = new();
         public List<FacebookGroupItem> Groups { get; set; } = new();
+        public Dictionary<string, List<FacebookGroupItem>> GroupsByIdentity { get; set; } = new();
         public string PreferredBrowserChannel { get; set; } = "chrome";
         public int MinDelaySeconds { get; set; } = 35;
         public int MaxDelaySeconds { get; set; } = 75;
         public bool IsFacebookLoggedIn { get; set; }
         public string FacebookAccountName { get; set; } = string.Empty;
+
+        public List<FacebookGroupItem> GetGroupsForIdentity(string? identityId)
+        {
+            if (!string.IsNullOrWhiteSpace(identityId) &&
+                GroupsByIdentity != null &&
+                GroupsByIdentity.TryGetValue(identityId, out var scopedGroups) &&
+                scopedGroups != null)
+            {
+                return scopedGroups.Select(CloneGroup).ToList();
+            }
+
+            // Tương thích ngược với workspace.json cũ (chỉ có danh sách Groups chung cho tài khoản cá nhân)
+            var target = Identities.FirstOrDefault(x => string.Equals(x.Id, identityId, StringComparison.OrdinalIgnoreCase));
+            if (target == null || target.Type == IdentityType.PersonalAccount)
+            {
+                return (Groups ?? new List<FacebookGroupItem>()).Select(CloneGroup).ToList();
+            }
+
+            return new List<FacebookGroupItem>();
+        }
+
+        public void SetGroupsForIdentity(string? identityId, IEnumerable<FacebookGroupItem> groups)
+        {
+            if (string.IsNullOrWhiteSpace(identityId)) return;
+
+            GroupsByIdentity ??= new Dictionary<string, List<FacebookGroupItem>>();
+            var cleanList = groups.Select(CloneGroup).ToList();
+            GroupsByIdentity[identityId] = cleanList;
+
+            var target = Identities.FirstOrDefault(x => string.Equals(x.Id, identityId, StringComparison.OrdinalIgnoreCase));
+            if (target == null || target.Type == IdentityType.PersonalAccount)
+            {
+                Groups = cleanList.Select(CloneGroup).ToList();
+            }
+        }
+
+        public int GetTotalUniqueGroupCount()
+        {
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (GroupsByIdentity != null && GroupsByIdentity.Count > 0)
+            {
+                foreach (var list in GroupsByIdentity.Values)
+                {
+                    if (list == null) continue;
+                    foreach (var g in list)
+                    {
+                        if (!string.IsNullOrWhiteSpace(g.GroupId))
+                            seen.Add(g.GroupId);
+                    }
+                }
+            }
+
+            if (seen.Count == 0 && Groups != null)
+            {
+                foreach (var g in Groups)
+                {
+                    if (!string.IsNullOrWhiteSpace(g.GroupId))
+                        seen.Add(g.GroupId);
+                }
+            }
+
+            return seen.Count;
+        }
+
+        private static FacebookGroupItem CloneGroup(FacebookGroupItem g) => new()
+        {
+            GroupId = g.GroupId,
+            GroupName = g.GroupName,
+            GroupUrl = g.GroupUrl
+        };
     }
 }

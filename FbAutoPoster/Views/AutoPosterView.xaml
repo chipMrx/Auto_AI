@@ -88,7 +88,8 @@
                             <DockPanel>
                                 <Button DockPanel.Dock="Right" Content="+" Width="26" Height="26" Padding="0" Margin="4,0,0,0"
                                         ToolTip="Thêm Fanpage thủ công" Click="BtnAddPageManual_Click" FontWeight="Bold"/>
-                                <ComboBox x:Name="CboIdentity" DisplayMemberPath="DisplayName" Height="26" VerticalContentAlignment="Center" FontSize="11.5"/>
+                                <ComboBox x:Name="CboIdentity" DisplayMemberPath="DisplayName" Height="26" VerticalContentAlignment="Center" FontSize="11.5"
+                                          SelectionChanged="CboIdentity_SelectionChanged"/>
                             </DockPanel>
                         </StackPanel>
                     </Grid>

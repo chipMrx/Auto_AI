@@ -19,11 +19,15 @@ namespace FbAutoPoster.Views
         private readonly ObservableCollection<VisitTargetItem> _allTargets = new();
 
         private CancellationTokenSource? _cts;
+        private bool _isLoadingData;
 
         public bool IsBusy { get; private set; }
         public int LastTotalLikes { get; private set; }
         public int LastVisitedCount { get; private set; }
         public event Action<bool>? BusyStateChanged;
+        public event Action<PostingIdentity?>? SelectedIdentityChanged;
+
+        public PostingIdentity? GetSelectedIdentity() => CboIdentity.SelectedItem as PostingIdentity;
 
         public VisitFriendsView()
         {
@@ -54,65 +58,91 @@ namespace FbAutoPoster.Views
 
         private void LoadIdentitiesOnly()
         {
-            string? previousId = (CboIdentity.SelectedItem as PostingIdentity)?.Id;
-            var workspace = _storage.LoadWorkspace();
+            _isLoadingData = true;
+            try
+            {
+                string? previousId = (CboIdentity.SelectedItem as PostingIdentity)?.Id;
+                var workspace = _storage.LoadWorkspace();
 
-            _identities.Clear();
-            foreach (var id in workspace.Identities)
-                _identities.Add(id);
+                _identities.Clear();
+                foreach (var id in workspace.Identities)
+                    _identities.Add(id);
 
-            var selected = _identities.FirstOrDefault(x => x.Id == previousId)
-                           ?? _identities.FirstOrDefault();
-            if (selected != null)
-                CboIdentity.SelectedItem = selected;
+                var selected = _identities.FirstOrDefault(x => x.Id == previousId)
+                               ?? _identities.FirstOrDefault();
+                if (selected != null)
+                    CboIdentity.SelectedItem = selected;
+            }
+            finally
+            {
+                _isLoadingData = false;
+            }
+
+            SelectedIdentityChanged?.Invoke(GetSelectedIdentity());
+        }
+
+        private void CboIdentity_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_isLoadingData) return;
+            SelectedIdentityChanged?.Invoke(GetSelectedIdentity());
         }
 
         private void LoadData()
         {
-            var workspace = _storage.LoadWorkspace();
-            var config = _storage.LoadVisitFriendsConfig();
-
-            _identities.Clear();
-            foreach (var id in workspace.Identities)
-                _identities.Add(id);
-
-            var selectedId = _identities.FirstOrDefault(x => x.Id == config.SelectedIdentityId)
-                             ?? _identities.FirstOrDefault();
-            if (selectedId != null)
-                CboIdentity.SelectedItem = selectedId;
-
-            _allTargets.Clear();
-            foreach (var t in config.Targets)
+            _isLoadingData = true;
+            try
             {
-                _allTargets.Add(new VisitTargetItem
+                var workspace = _storage.LoadWorkspace();
+                var config = _storage.LoadVisitFriendsConfig();
+
+                _identities.Clear();
+                foreach (var id in workspace.Identities)
+                    _identities.Add(id);
+
+                var selectedId = _identities.FirstOrDefault(x => x.Id == config.SelectedIdentityId)
+                                 ?? _identities.FirstOrDefault();
+                if (selectedId != null)
+                    CboIdentity.SelectedItem = selectedId;
+
+                _allTargets.Clear();
+                foreach (var t in config.Targets)
                 {
-                    ProfileId = t.ProfileId,
-                    DisplayName = t.DisplayName,
-                    ProfileUrl = t.ProfileUrl,
-                    SourceLabel = t.SourceLabel,
-                    IsSelected = t.IsSelected,
-                    StatusText = "Sẵn sàng"
-                });
+                    _allTargets.Add(new VisitTargetItem
+                    {
+                        ProfileId = t.ProfileId,
+                        DisplayName = t.DisplayName,
+                        ProfileUrl = t.ProfileUrl,
+                        SourceLabel = t.SourceLabel,
+                        IsSelected = t.IsSelected,
+                        StatusText = "Sẵn sàng"
+                    });
+                }
+
+                ChkSourceInteractions.IsChecked = config.IncludeRecentInteractions;
+                ChkSourceFriends.IsChecked = config.IncludeFriends;
+                ChkSourceFollowing.IsChecked = config.IncludeFollowing;
+                ChkSourceFollowers.IsChecked = config.IncludeFollowers;
+
+                TxtLikesPerProfile.Text = config.LikesPerProfile.ToString();
+                TxtMaxPerSource.Text = config.MaxProfilesPerSource.ToString();
+                TxtMinLikeDelay.Text = config.MinLikeDelaySeconds.ToString();
+                TxtMaxLikeDelay.Text = config.MaxLikeDelaySeconds.ToString();
+                TxtMinProfileDelay.Text = config.MinProfileDelaySeconds.ToString();
+                TxtMaxProfileDelay.Text = config.MaxProfileDelaySeconds.ToString();
+
+                SelectBrowserCombo(string.IsNullOrWhiteSpace(config.PreferredBrowserChannel)
+                    ? workspace.PreferredBrowserChannel
+                    : config.PreferredBrowserChannel);
+
+                ApplyFilter();
+                UpdateSelectionSummary();
+            }
+            finally
+            {
+                _isLoadingData = false;
             }
 
-            ChkSourceInteractions.IsChecked = config.IncludeRecentInteractions;
-            ChkSourceFriends.IsChecked = config.IncludeFriends;
-            ChkSourceFollowing.IsChecked = config.IncludeFollowing;
-            ChkSourceFollowers.IsChecked = config.IncludeFollowers;
-
-            TxtLikesPerProfile.Text = config.LikesPerProfile.ToString();
-            TxtMaxPerSource.Text = config.MaxProfilesPerSource.ToString();
-            TxtMinLikeDelay.Text = config.MinLikeDelaySeconds.ToString();
-            TxtMaxLikeDelay.Text = config.MaxLikeDelaySeconds.ToString();
-            TxtMinProfileDelay.Text = config.MinProfileDelaySeconds.ToString();
-            TxtMaxProfileDelay.Text = config.MaxProfileDelaySeconds.ToString();
-
-            SelectBrowserCombo(string.IsNullOrWhiteSpace(config.PreferredBrowserChannel)
-                ? workspace.PreferredBrowserChannel
-                : config.PreferredBrowserChannel);
-
-            ApplyFilter();
-            UpdateSelectionSummary();
+            SelectedIdentityChanged?.Invoke(GetSelectedIdentity());
         }
 
         private void SaveCurrentConfig()

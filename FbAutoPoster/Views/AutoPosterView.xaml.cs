@@ -30,9 +30,13 @@ namespace FbAutoPoster.Views
         private string _currentSourceFolder = string.Empty;
         private Point _dragStartPoint;
         private CancellationTokenSource? _cts;
+        private bool _isLoadingData;
 
         public bool IsBusy { get; private set; }
         public event Action<bool>? BusyStateChanged;
+        public event Action<PostingIdentity?>? SelectedIdentityChanged;
+
+        public PostingIdentity? GetSelectedIdentity() => CboIdentity.SelectedItem as PostingIdentity;
 
         public AutoPosterView()
         {
@@ -49,28 +53,59 @@ namespace FbAutoPoster.Views
 
         public void ReloadWorkspaceData()
         {
-            var workspace = _storage.LoadWorkspace();
-            string? selectedIdentityId = (CboIdentity.SelectedItem as PostingIdentity)?.Id;
-            var previouslySelected = new HashSet<string>(_allGroups.Where(g => g.IsSelected).Select(g => g.GroupId));
-
-            _identities.Clear();
-            foreach (var id in workspace.Identities)
-                _identities.Add(id);
-
-            var restoredId = _identities.FirstOrDefault(x => x.Id == selectedIdentityId) ?? _identities.FirstOrDefault();
-            if (restoredId != null)
-                CboIdentity.SelectedItem = restoredId;
-
-            _allGroups.Clear();
-            foreach (var g in workspace.Groups)
+            _isLoadingData = true;
+            try
             {
-                g.IsSelected = previouslySelected.Contains(g.GroupId);
+                var workspace = _storage.LoadWorkspace();
+                string? selectedIdentityId = (CboIdentity.SelectedItem as PostingIdentity)?.Id;
+                var previouslySelected = new HashSet<string>(_allGroups.Where(g => g.IsSelected).Select(g => g.GroupId), StringComparer.OrdinalIgnoreCase);
+
+                _identities.Clear();
+                foreach (var id in workspace.Identities)
+                    _identities.Add(id);
+
+                var restoredId = _identities.FirstOrDefault(x => x.Id == selectedIdentityId) ?? _identities.FirstOrDefault();
+                if (restoredId != null)
+                    CboIdentity.SelectedItem = restoredId;
+
+                LoadGroupsForIdentity(workspace, restoredId?.Id, previouslySelected);
+            }
+            finally
+            {
+                _isLoadingData = false;
+            }
+
+            SelectedIdentityChanged?.Invoke(GetSelectedIdentity());
+        }
+
+        private void LoadGroupsForIdentity(AccountWorkspaceData workspace, string? identityId, HashSet<string>? selectedIds = null)
+        {
+            _allGroups.Clear();
+            foreach (var g in workspace.GetGroupsForIdentity(identityId))
+            {
+                g.IsSelected = selectedIds != null && selectedIds.Contains(g.GroupId);
                 _allGroups.Add(g);
             }
 
             TxtSearchGroup.Text = string.Empty;
             LstGroups.ItemsSource = _allGroups;
             UpdateSelectedGroupCount();
+        }
+
+        private void CboIdentity_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_isLoadingData) return;
+
+            var identity = GetSelectedIdentity();
+            var workspace = _storage.LoadWorkspace();
+            HashSet<string>? selectedIds = null;
+            if (_editingTemplate != null && string.Equals(_editingTemplate.SelectedIdentityId, identity?.Id, StringComparison.OrdinalIgnoreCase))
+            {
+                selectedIds = new HashSet<string>(_editingTemplate.SelectedGroupIds, StringComparer.OrdinalIgnoreCase);
+            }
+
+            LoadGroupsForIdentity(workspace, identity?.Id, selectedIds);
+            SelectedIdentityChanged?.Invoke(identity);
         }
 
         public void AppendExternalLog(string message) => AppendLog(message);
@@ -85,30 +120,37 @@ namespace FbAutoPoster.Views
 
         private void LoadSavedData()
         {
-            var workspace = _storage.LoadWorkspace();
+            _isLoadingData = true;
+            try
+            {
+                var workspace = _storage.LoadWorkspace();
 
-            _identities.Clear();
-            foreach (var id in workspace.Identities)
-                _identities.Add(id);
-            if (_identities.Count > 0)
-                CboIdentity.SelectedIndex = 0;
+                _identities.Clear();
+                foreach (var id in workspace.Identities)
+                    _identities.Add(id);
+                if (_identities.Count > 0)
+                    CboIdentity.SelectedIndex = 0;
 
-            _allGroups.Clear();
-            foreach (var g in workspace.Groups)
-                _allGroups.Add(g);
+                LoadGroupsForIdentity(workspace, GetSelectedIdentity()?.Id);
 
-            TxtMinDelay.Text = workspace.MinDelaySeconds.ToString();
-            TxtMaxDelay.Text = workspace.MaxDelaySeconds.ToString();
-            SelectBrowserCombo(workspace.PreferredBrowserChannel);
+                TxtMinDelay.Text = workspace.MinDelaySeconds.ToString();
+                TxtMaxDelay.Text = workspace.MaxDelaySeconds.ToString();
+                SelectBrowserCombo(workspace.PreferredBrowserChannel);
 
-            _templates.Clear();
-            foreach (var t in _storage.LoadTemplates())
-                _templates.Add(t);
+                _templates.Clear();
+                foreach (var t in _storage.LoadTemplates())
+                    _templates.Add(t);
+            }
+            finally
+            {
+                _isLoadingData = false;
+            }
 
             if (_templates.Count > 0)
                 LstTemplates.SelectedIndex = 0;
 
             UpdateSelectedGroupCount();
+            SelectedIdentityChanged?.Invoke(GetSelectedIdentity());
         }
 
         private void SaveWorkspaceState()
@@ -118,7 +160,11 @@ namespace FbAutoPoster.Views
 
             var existing = _storage.LoadWorkspace();
             existing.Identities = _identities.ToList();
-            existing.Groups = _allGroups.ToList();
+            string? currentIdentityId = GetSelectedIdentity()?.Id;
+            if (!string.IsNullOrWhiteSpace(currentIdentityId))
+            {
+                existing.SetGroupsForIdentity(currentIdentityId, _allGroups);
+            }
             existing.PreferredBrowserChannel = GetSelectedBrowserChannel();
             existing.MinDelaySeconds = minDelay > 0 ? minDelay : 35;
             existing.MaxDelaySeconds = maxDelay >= minDelay && maxDelay > 0 ? maxDelay : 75;
@@ -231,8 +277,22 @@ namespace FbAutoPoster.Views
                 : $"Thư mục: {_currentSourceFolder}";
 
             var identity = _identities.FirstOrDefault(x => x.Id == tpl.SelectedIdentityId);
-            if (identity != null)
-                CboIdentity.SelectedItem = identity;
+            var selectedSet = new HashSet<string>(tpl.SelectedGroupIds, StringComparer.OrdinalIgnoreCase);
+
+            _isLoadingData = true;
+            try
+            {
+                if (identity != null)
+                    CboIdentity.SelectedItem = identity;
+
+                LoadGroupsForIdentity(_storage.LoadWorkspace(), GetSelectedIdentity()?.Id, selectedSet);
+            }
+            finally
+            {
+                _isLoadingData = false;
+            }
+
+            SelectedIdentityChanged?.Invoke(GetSelectedIdentity());
 
             // Nạp ảnh đúng thứ tự đã lưu
             _images.Clear();
@@ -242,13 +302,6 @@ namespace FbAutoPoster.Views
                     _images.Add(new PostImageItem { FilePath = path });
             }
             ReindexImages();
-
-            // Tự động tích chọn lại các nhóm đã lưu trong mẫu
-            var selectedSet = new HashSet<string>(tpl.SelectedGroupIds);
-            foreach (var g in _allGroups)
-                g.IsSelected = selectedSet.Contains(g.GroupId);
-
-            UpdateSelectedGroupCount();
         }
 
         // ==========================================

@@ -19,10 +19,14 @@ namespace FbAutoPoster.Views
         private readonly ObservableCollection<string> _processedItems = new();
 
         private CancellationTokenSource? _cts;
+        private bool _isLoadingData;
 
         public bool IsBusy { get; private set; }
         public int LastUnfollowedCount { get; private set; }
         public event Action<bool>? BusyStateChanged;
+        public event Action<PostingIdentity?>? SelectedIdentityChanged;
+
+        public PostingIdentity? GetSelectedIdentity() => CboIdentity.SelectedItem as PostingIdentity;
 
         public UnfollowView()
         {
@@ -50,26 +54,42 @@ namespace FbAutoPoster.Views
 
         private void LoadData()
         {
-            var workspace = _storage.LoadWorkspace();
-            var config = _storage.LoadUnfollowConfig();
+            _isLoadingData = true;
+            try
+            {
+                var workspace = _storage.LoadWorkspace();
+                var config = _storage.LoadUnfollowConfig();
 
-            _identities.Clear();
-            foreach (var id in workspace.Identities)
-                _identities.Add(id);
+                _identities.Clear();
+                foreach (var id in workspace.Identities)
+                    _identities.Add(id);
 
-            var selected = _identities.FirstOrDefault(x => x.Id == config.SelectedIdentityId)
-                           ?? _identities.FirstOrDefault();
-            if (selected != null)
-                CboIdentity.SelectedItem = selected;
+                var selected = _identities.FirstOrDefault(x => x.Id == config.SelectedIdentityId)
+                               ?? _identities.FirstOrDefault();
+                if (selected != null)
+                    CboIdentity.SelectedItem = selected;
 
-            TxtMaxCount.Text = config.MaxUnfollowCount.ToString();
-            TxtMinDelay.Text = config.MinDelaySeconds.ToString();
-            TxtMaxDelay.Text = config.MaxDelaySeconds.ToString();
-            TxtExcludeNames.Text = config.ExcludeNamesText;
+                TxtMaxCount.Text = config.MaxUnfollowCount.ToString();
+                TxtMinDelay.Text = config.MinDelaySeconds.ToString();
+                TxtMaxDelay.Text = config.MaxDelaySeconds.ToString();
+                TxtExcludeNames.Text = config.ExcludeNamesText;
 
-            SelectBrowserCombo(string.IsNullOrWhiteSpace(config.PreferredBrowserChannel)
-                ? workspace.PreferredBrowserChannel
-                : config.PreferredBrowserChannel);
+                SelectBrowserCombo(string.IsNullOrWhiteSpace(config.PreferredBrowserChannel)
+                    ? workspace.PreferredBrowserChannel
+                    : config.PreferredBrowserChannel);
+            }
+            finally
+            {
+                _isLoadingData = false;
+            }
+
+            SelectedIdentityChanged?.Invoke(GetSelectedIdentity());
+        }
+
+        private void CboIdentity_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_isLoadingData) return;
+            SelectedIdentityChanged?.Invoke(GetSelectedIdentity());
         }
 
         private void SaveCurrentConfig()

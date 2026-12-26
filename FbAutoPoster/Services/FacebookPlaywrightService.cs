@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -16,6 +18,7 @@ namespace FbAutoPoster.Services
     {
         public List<PostingIdentity> Identities { get; set; } = new();
         public List<FacebookGroupItem> Groups { get; set; } = new();
+        public Dictionary<string, List<FacebookGroupItem>> GroupsByIdentity { get; set; } = new();
     }
 
     public class FacebookPlaywrightService
@@ -204,10 +207,65 @@ namespace FbAutoPoster.Services
             return detectedLoggedIn || HasSavedFacebookProfile();
         }
 
+        private static string CreateStablePageId(string url, string name)
+        {
+            string seed = !string.IsNullOrWhiteSpace(url)
+                ? url.Trim().TrimEnd('/').ToLowerInvariant()
+                : NormalizeProfileName(name).ToLowerInvariant();
+            byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(seed));
+            return "page_" + Convert.ToHexString(hash.AsSpan(0, 6)).ToLowerInvariant();
+        }
+
+        private static string NormalizeIdentityUrl(string? url)
+            => string.IsNullOrWhiteSpace(url) ? string.Empty : url.Trim().TrimEnd('/').ToLowerInvariant();
+
         /// <summary>
-        /// Quét danh sách Group đã tham gia và các Fanpage đang quản lý từ tài khoản đã đăng nhập.
+        /// Đồng bộ danh sách nhóm CHỈ cho 1 tư cách đăng nhập cụ thể (dùng trên từng màn hình chức năng).
         /// </summary>
-        public async Task<SyncResult> SyncGroupsAndIdentitiesAsync(string browserChannel, Action<string> log, CancellationToken ct)
+        public async Task<(List<FacebookGroupItem> Groups, string? ResolvedPersonalName)> SyncGroupsForIdentityAsync(
+            PostingIdentity targetIdentity,
+            string browserChannel,
+            Action<string> log,
+            CancellationToken ct)
+        {
+            using var playwright = await Playwright.CreateAsync();
+            await using var context = await LaunchPersistentBrowserAsync(playwright, browserChannel, headless: false, log);
+            var page = context.Pages.Count > 0 ? context.Pages[0] : await context.NewPageAsync();
+
+            log($"Đang mở Facebook để đồng bộ nhóm cho tư cách: {targetIdentity.DisplayName}...");
+            await page.GotoAsync("https://www.facebook.com/", new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 60000 });
+            await Task.Delay(2500, ct);
+
+            if (page.Url.Contains("login", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException("Bạn chưa đăng nhập Facebook. Vui lòng bấm nút 'Đăng nhập' trước.");
+            }
+
+            await TrySwitchIdentityAsync(page, targetIdentity, log, ct);
+
+            string? resolvedPersonalName = null;
+            if (targetIdentity.Type == IdentityType.PersonalAccount)
+            {
+                var session = await GetFacebookSessionIdentityAsync(page);
+                if (!session.IsActingAsPage && !IsGenericPersonalPlaceholder(session.ActiveName))
+                {
+                    resolvedPersonalName = session.ActiveName;
+                }
+            }
+
+            var groups = await ScrapeJoinedGroupsOnCurrentPageAsync(page, log, ct);
+            log($"✓ Đồng bộ hoàn tất cho '{targetIdentity.DisplayName}': {groups.Count} nhóm.");
+            return (groups, resolvedPersonalName);
+        }
+
+        /// <summary>
+        /// Quét toàn bộ tư cách (Cá nhân + Fanpage đang quản lý) và đồng bộ danh sách Group theo TỪNG tư cách (dùng ở màn hình Quản lý).
+        /// </summary>
+        public async Task<SyncResult> SyncGroupsAndIdentitiesAsync(
+            string browserChannel,
+            Action<string> log,
+            CancellationToken ct,
+            IReadOnlyList<PostingIdentity>? existingIdentities = null)
         {
             var result = new SyncResult();
 
@@ -215,17 +273,17 @@ namespace FbAutoPoster.Services
             await using var context = await LaunchPersistentBrowserAsync(playwright, browserChannel, headless: false, log);
             var page = context.Pages.Count > 0 ? context.Pages[0] : await context.NewPageAsync();
 
-            // 1. Kiểm tra đăng nhập & lấy tên tài khoản hiện tại
+            // 1. Kiểm tra đăng nhập & lấy tên tài khoản cá nhân
             log("Đang kiểm tra trạng thái đăng nhập Facebook...");
             await page.GotoAsync("https://www.facebook.com/", new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 60000 });
             await Task.Delay(2500, ct);
 
             if (page.Url.Contains("login", StringComparison.OrdinalIgnoreCase))
             {
-                throw new InvalidOperationException("Bạn chưa đăng nhập Facebook. Vui lòng bấm nút 'Đăng nhập FB' trước.");
+                throw new InvalidOperationException("Bạn chưa đăng nhập Facebook. Vui lòng bấm nút 'Đăng nhập' trước.");
             }
 
-            // Đảm bảo đang ở tài khoản cá nhân trước khi đồng bộ để lấy đúng tên cá nhân và danh sách Fanpage/nhóm
+            // Đảm bảo đang ở tài khoản cá nhân trước khi đồng bộ để lấy đúng tên cá nhân và danh sách Fanpage
             var initialSession = await GetFacebookSessionIdentityAsync(page);
             if (initialSession.IsActingAsPage)
             {
@@ -256,13 +314,14 @@ namespace FbAutoPoster.Services
                 _cachedPersonalAccountName = personalName;
             }
 
-            result.Identities.Add(new PostingIdentity
+            var personalIdentity = new PostingIdentity
             {
                 Id = "acc_personal",
                 Name = personalName,
                 ProfileUrl = "https://www.facebook.com/me",
                 Type = IdentityType.PersonalAccount
-            });
+            };
+            result.Identities.Add(personalIdentity);
             log($"Tài khoản cá nhân: {personalName}");
 
             // 2. Quét danh sách Fanpage đang quản lý
@@ -317,23 +376,110 @@ namespace FbAutoPoster.Services
                         if (name.Contains("Tạo Trang", StringComparison.OrdinalIgnoreCase) ||
                             name.Contains("Create new Page", StringComparison.OrdinalIgnoreCase)) continue;
 
+                        // Giữ lại ID cũ nếu Fanpage đã tồn tại trong workspace để không làm hỏng cấu hình đã lưu
+                        string normalizedUrl = NormalizeIdentityUrl(url);
+                        var matchedExisting = existingIdentities?.FirstOrDefault(x =>
+                            x.Type == IdentityType.FanPage &&
+                            ((!string.IsNullOrEmpty(normalizedUrl) && NormalizeIdentityUrl(x.ProfileUrl) == normalizedUrl) ||
+                             ProfileNamesMatch(x.Name, name)));
+
+                        string stableId = matchedExisting?.Id ?? CreateStablePageId(url, name);
+                        if (result.Identities.Any(x => string.Equals(x.Id, stableId, StringComparison.OrdinalIgnoreCase)))
+                            continue;
+
                         result.Identities.Add(new PostingIdentity
                         {
-                            Id = $"page_{Math.Abs(url.GetHashCode())}",
+                            Id = stableId,
                             Name = name,
                             ProfileUrl = url,
                             Type = IdentityType.FanPage
                         });
                     }
                 }
-                log($"Tìm thấy {result.Identities.Count - 1} Fanpage.");
+                log($"Tìm thấy {result.Identities.Count - 1} Fanpage quản lý.");
             }
             catch (Exception ex)
             {
                 log($"Cảnh báo khi quét Fanpage: {ex.Message} (bạn vẫn có thể thêm Fanpage thủ công).");
             }
 
-            // 3. Quét danh sách Group đã tham gia (cuộn thông minh + chờ tải đến khi thực sự hết danh sách)
+            // 3. Lần lượt đồng bộ danh sách Group theo TẤT CẢ các tư cách (Tài khoản cá nhân + từng Fanpage)
+            log($"Bắt đầu đồng bộ danh sách nhóm cho tất cả {result.Identities.Count} tư cách đăng nhập...");
+            int totalGroupsAcrossIdentities = 0;
+
+            for (int idx = 0; idx < result.Identities.Count; idx++)
+            {
+                ct.ThrowIfCancellationRequested();
+                var identity = result.Identities[idx];
+                log($"=== [{idx + 1}/{result.Identities.Count}] Đồng bộ nhóm cho tư cách: {identity.DisplayName} ===");
+
+                try
+                {
+                    await page.GotoAsync("https://www.facebook.com/", new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 60000 });
+                    await Task.Delay(1800, ct);
+
+                    await TrySwitchIdentityAsync(page, identity, log, ct);
+
+                    // Xác nhận đúng tư cách trước khi quét nhóm (tránh quét nhầm nhóm của tư cách trước đó nếu Fanpage không chuyển được)
+                    var verifySession = await GetFacebookSessionIdentityAsync(page);
+                    if (identity.Type == IdentityType.FanPage && !verifySession.IsActingAsPage)
+                    {
+                        log($"  Cảnh báo: Không chuyển sang được Fanpage '{identity.Name}' — bỏ qua quét nhóm cho tư cách này.");
+                        result.GroupsByIdentity[identity.Id] = new List<FacebookGroupItem>();
+                        continue;
+                    }
+
+                    var groups = await ScrapeJoinedGroupsOnCurrentPageAsync(page, log, ct);
+                    result.GroupsByIdentity[identity.Id] = groups;
+                    totalGroupsAcrossIdentities += groups.Count;
+
+                    if (identity.Type == IdentityType.PersonalAccount)
+                    {
+                        result.Groups = groups;
+                    }
+
+                    log($"  ✓ Đã lưu {groups.Count} nhóm cho tư cách '{identity.DisplayName}'.");
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    log($"  Cảnh báo: Lỗi khi đồng bộ nhóm cho '{identity.DisplayName}': {ex.Message}");
+                    if (!result.GroupsByIdentity.ContainsKey(identity.Id))
+                        result.GroupsByIdentity[identity.Id] = new List<FacebookGroupItem>();
+                }
+            }
+
+            // Chuyển trình duyệt về lại Tài khoản cá nhân sau khi đồng bộ xong tất cả tư cách
+            if (result.Identities.Count > 1)
+            {
+                try
+                {
+                    await page.GotoAsync("https://www.facebook.com/", new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 60000 });
+                    await Task.Delay(1500, ct);
+                    var endSession = await GetFacebookSessionIdentityAsync(page);
+                    if (endSession.IsActingAsPage)
+                    {
+                        await TrySwitchIdentityAsync(page, personalIdentity, log, ct);
+                    }
+                }
+                catch
+                {
+                    // Không làm gián đoạn kết quả đồng bộ đã thành công
+                }
+            }
+
+            log($"Đồng bộ toàn bộ hoàn tất: {result.Identities.Count} tư cách, tổng {totalGroupsAcrossIdentities} lượt nhóm theo từng tư cách.");
+            return result;
+        }
+
+        private async Task<List<FacebookGroupItem>> ScrapeJoinedGroupsOnCurrentPageAsync(
+            IPage page,
+            Action<string> log,
+            CancellationToken ct)
+        {
             log("Đang truy cập danh sách Nhóm đã tham gia (facebook.com/groups/joins/)...");
             await page.GotoAsync("https://www.facebook.com/groups/joins/", new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 60000 });
             await Task.Delay(3500, ct);
@@ -515,9 +661,7 @@ namespace FbAutoPoster.Services
                 }
             }
 
-            result.Groups.AddRange(collectedGroups.Values);
-            log($"Đồng bộ hoàn tất: {result.Groups.Count} nhóm và {result.Identities.Count} tư cách đăng.");
-            return result;
+            return collectedGroups.Values.ToList();
         }
 
         /// <summary>

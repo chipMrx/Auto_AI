@@ -110,7 +110,7 @@
                             <TextBlock x:Name="TxtFeatureStats" Text="4 tính năng sẵn sàng" FontSize="11" FontWeight="SemiBold" Foreground="#1D4ED8"/>
                         </Border>
                     </StackPanel>
-                    <TextBlock Text="Chọn nền tảng (Facebook, TikTok, YouTube), đăng nhập / đồng bộ tài khoản và mở tính năng cần thao tác."
+                    <TextBlock Text="Chọn nhóm nền tảng / tiện ích (Facebook, TikTok, YouTube, Tiện ích) và mở tính năng bạn cần thao tác."
                                FontSize="11.5" Foreground="#6B7280" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
                 </StackPanel>
             </DockPanel>
@@ -126,6 +126,8 @@
                          Style="{StaticResource PlatformTabRadioStyle}" Click="PlatformTab_Click" Tag="TikTok"/>
             <RadioButton x:Name="RbPlatformYouTube" GroupName="PlatformTabs" Content="▶️ YouTube"
                          Style="{StaticResource PlatformTabRadioStyle}" Click="PlatformTab_Click" Tag="YouTube"/>
+            <RadioButton x:Name="RbPlatformUtilities" GroupName="PlatformTabs" Content="🛠️ Tiện ích"
+                         Style="{StaticResource PlatformTabRadioStyle}" Click="PlatformTab_Click" Tag="Utilities"/>
         </StackPanel>
 
         <!-- DANH SÁCH CÁC NHÓM NỀN TẢNG (FACEBOOK / TIKTOK / YOUTUBE) -->
@@ -139,8 +141,9 @@
                                 <Border Background="White" BorderBrush="#E5E7EB" BorderThickness="1" CornerRadius="8"
                                         Padding="10,7" Margin="0,0,0,8">
                                     <DockPanel VerticalAlignment="Center">
-                                        <!-- Bên phải: Trạng thái đăng nhập + Đăng nhập / Đăng xuất / Đồng bộ nhóm -->
-                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                        <!-- Bên phải: Trạng thái đăng nhập + Đăng nhập / Đăng xuất / Đồng bộ nhóm (ẩn ở mục Tiện ích) -->
+                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                                    Visibility="{Binding ShowAuthControls, Converter={StaticResource BoolToVis}}">
                                             <Border Background="{Binding LoginBadgeBackground}" CornerRadius="9"
                                                     Padding="8,3" Margin="0,0,6,0" VerticalAlignment="Center"
                                                     ToolTip="{Binding LoginStatusToolTip}">
@@ -163,6 +166,7 @@
                                             <Button Content="{Binding SyncButtonText}"
                                                     IsEnabled="{Binding CanSync}"
                                                     Click="BtnPlatformSync_Click" Tag="{Binding Platform}"
+                                                    ToolTip="Đồng bộ tất cả tư cách và toàn bộ danh sách nhóm theo từng tư cách đăng nhập"
                                                     Padding="8,3" FontSize="11.5" FontWeight="SemiBold"
                                                     Background="#ECFDF5" BorderBrush="#A7F3D0" Foreground="#065F46"/>
                                         </StackPanel>

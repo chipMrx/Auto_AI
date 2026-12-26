@@ -15,6 +15,7 @@ namespace FbAutoPoster.Services
         private readonly string _unfollowConfigPath;
         private readonly string _leaveGroupConfigPath;
         private readonly string _visitFriendsConfigPath;
+        private readonly string _ttsConfigPath;
 
         private static readonly JsonSerializerOptions JsonOptions = new()
         {
@@ -32,6 +33,7 @@ namespace FbAutoPoster.Services
             _unfollowConfigPath = Path.Combine(_dataDir, "unfollow_config.json");
             _leaveGroupConfigPath = Path.Combine(_dataDir, "leave_group_config.json");
             _visitFriendsConfigPath = Path.Combine(_dataDir, "visit_friends_config.json");
+            _ttsConfigPath = Path.Combine(_dataDir, "tts_config.json");
         }
 
         public List<PostTemplate> LoadTemplates()
@@ -64,7 +66,22 @@ namespace FbAutoPoster.Services
             try
             {
                 string json = File.ReadAllText(_workspacePath);
-                return JsonSerializer.Deserialize<AccountWorkspaceData>(json, JsonOptions) ?? CreateSampleWorkspace();
+                var data = JsonSerializer.Deserialize<AccountWorkspaceData>(json, JsonOptions) ?? CreateSampleWorkspace();
+                data.Identities ??= new List<PostingIdentity>();
+                data.Groups ??= new List<FacebookGroupItem>();
+                data.GroupsByIdentity ??= new Dictionary<string, List<FacebookGroupItem>>();
+
+                // Tự động ánh xạ dữ liệu legacy Groups -> GroupsByIdentity["acc_personal"] nếu chưa có
+                if (data.GroupsByIdentity.Count == 0 && data.Groups.Count > 0)
+                {
+                    var personal = data.Identities.Find(x => x.Type == IdentityType.PersonalAccount);
+                    if (personal != null)
+                    {
+                        data.SetGroupsForIdentity(personal.Id, data.Groups);
+                    }
+                }
+
+                return data;
             }
             catch
             {
@@ -164,6 +181,28 @@ namespace FbAutoPoster.Services
         {
             string json = JsonSerializer.Serialize(config, JsonOptions);
             File.WriteAllText(_visitFriendsConfigPath, json);
+        }
+
+        public TextToSpeechConfig LoadTtsConfig()
+        {
+            if (!File.Exists(_ttsConfigPath))
+                return new TextToSpeechConfig();
+
+            try
+            {
+                string json = File.ReadAllText(_ttsConfigPath);
+                return JsonSerializer.Deserialize<TextToSpeechConfig>(json, JsonOptions) ?? new TextToSpeechConfig();
+            }
+            catch
+            {
+                return new TextToSpeechConfig();
+            }
+        }
+
+        public void SaveTtsConfig(TextToSpeechConfig config)
+        {
+            string json = JsonSerializer.Serialize(config, JsonOptions);
+            File.WriteAllText(_ttsConfigPath, json);
         }
 
         private static AccountWorkspaceData CreateSampleWorkspace()

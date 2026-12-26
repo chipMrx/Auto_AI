@@ -68,12 +68,14 @@ namespace FbAutoPoster.Views
             int fbAvail = _allFeatures.Count(f => f.Platform == FeaturePlatform.Facebook && f.IsAvailable);
             int ttAvail = _allFeatures.Count(f => f.Platform == FeaturePlatform.TikTok && f.IsAvailable);
             int ytAvail = _allFeatures.Count(f => f.Platform == FeaturePlatform.YouTube && f.IsAvailable);
-            int totalAvail = fbAvail + ttAvail + ytAvail;
+            int utilAvail = _allFeatures.Count(f => f.Platform == FeaturePlatform.Utilities && f.IsAvailable);
+            int totalAvail = fbAvail + ttAvail + ytAvail + utilAvail;
 
-            RbPlatformAll.Content = $"Tất cả nền tảng ({totalAvail})";
+            RbPlatformAll.Content = $"Tất cả ({totalAvail})";
             RbPlatformFacebook.Content = $"📘 Facebook ({fbAvail})";
             RbPlatformTikTok.Content = $"🎵 TikTok ({ttAvail})";
             RbPlatformYouTube.Content = $"▶️ YouTube ({ytAvail})";
+            RbPlatformUtilities.Content = $"🛠️ Tiện ích ({utilAvail})";
         }
 
         private void UpdateHeaderStats()
@@ -118,7 +120,7 @@ namespace FbAutoPoster.Views
             var filteredList = query.ToList();
             var sections = new List<FeaturePlatformGroup>();
 
-            foreach (var platform in new[] { FeaturePlatform.Facebook, FeaturePlatform.TikTok, FeaturePlatform.YouTube })
+            foreach (var platform in new[] { FeaturePlatform.Facebook, FeaturePlatform.TikTok, FeaturePlatform.YouTube, FeaturePlatform.Utilities })
             {
                 var items = filteredList.Where(f => f.Platform == platform).ToList();
                 if (items.Count == 0) continue;
@@ -164,7 +166,7 @@ namespace FbAutoPoster.Views
                     BadgeForeground = "#BE185D",
                     SyncButtonText = "Đồng bộ nhóm"
                 },
-                _ => new FeaturePlatformGroup
+                FeaturePlatform.YouTube => new FeaturePlatformGroup
                 {
                     Platform = platform,
                     DisplayName = "YouTube",
@@ -172,7 +174,18 @@ namespace FbAutoPoster.Views
                     AccentColor = "#DC2626",
                     BadgeBackground = "#FEF2F2",
                     BadgeForeground = "#B91C1C",
-                    SyncButtonText = "Đồng bộ nhóm"
+                    SyncButtonText = "Đồng bộ nhóm",
+                    ShowAuthControls = true
+                },
+                _ => new FeaturePlatformGroup
+                {
+                    Platform = platform,
+                    DisplayName = "Tiện ích",
+                    IconGlyph = "🛠️",
+                    AccentColor = "#0D9488",
+                    BadgeBackground = "#F0FDFA",
+                    BadgeForeground = "#0F766E",
+                    ShowAuthControls = false
                 }
             };
 

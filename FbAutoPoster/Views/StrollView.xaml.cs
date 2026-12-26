@@ -19,9 +19,13 @@ namespace FbAutoPoster.Views
         private readonly ObservableCollection<StrollGroupItem> _allGroups = new();
 
         private CancellationTokenSource? _cts;
+        private bool _isLoadingData;
 
         public bool IsBusy { get; private set; }
         public event Action<bool>? BusyStateChanged;
+        public event Action<PostingIdentity?>? SelectedIdentityChanged;
+
+        public PostingIdentity? GetSelectedIdentity() => CboIdentity.SelectedItem as PostingIdentity;
 
         public StrollView()
         {
@@ -52,22 +56,53 @@ namespace FbAutoPoster.Views
 
         private void LoadData()
         {
-            var workspace = _storage.LoadWorkspace();
-            var config = _storage.LoadStrollConfig();
+            _isLoadingData = true;
+            try
+            {
+                var workspace = _storage.LoadWorkspace();
+                var config = _storage.LoadStrollConfig();
 
-            _identities.Clear();
-            foreach (var id in workspace.Identities)
-                _identities.Add(id);
+                _identities.Clear();
+                foreach (var id in workspace.Identities)
+                    _identities.Add(id);
 
-            var selectedId = _identities.FirstOrDefault(x => x.Id == config.SelectedIdentityId)
-                             ?? _identities.FirstOrDefault();
-            if (selectedId != null)
-                CboIdentity.SelectedItem = selectedId;
+                var selectedId = _identities.FirstOrDefault(x => x.Id == config.SelectedIdentityId)
+                                 ?? _identities.FirstOrDefault();
+                if (selectedId != null)
+                    CboIdentity.SelectedItem = selectedId;
 
-            var savedMap = config.GroupSettings.ToDictionary(x => x.GroupId, StringComparer.OrdinalIgnoreCase);
+                LoadGroupsForIdentity(workspace, config, selectedId?.Id);
+
+                TxtComments.Text = config.CommentTemplatesText;
+                TxtMinMinutes.Text = config.MinMinutesPerGroup.ToString();
+                TxtMaxMinutes.Text = config.MaxMinutesPerGroup.ToString();
+                TxtMaxPosts.Text = config.MaxPostsPerGroup.ToString();
+                TxtMinPostDelay.Text = config.MinPostDelaySeconds.ToString();
+                TxtMaxPostDelay.Text = config.MaxPostDelaySeconds.ToString();
+                TxtMinGroupDelay.Text = config.MinGroupDelaySeconds.ToString();
+                TxtMaxGroupDelay.Text = config.MaxGroupDelaySeconds.ToString();
+                SelectBrowserCombo(string.IsNullOrWhiteSpace(config.PreferredBrowserChannel)
+                    ? workspace.PreferredBrowserChannel
+                    : config.PreferredBrowserChannel);
+
+                UpdateCommentCount();
+            }
+            finally
+            {
+                _isLoadingData = false;
+            }
+
+            SelectedIdentityChanged?.Invoke(GetSelectedIdentity());
+        }
+
+        private void LoadGroupsForIdentity(AccountWorkspaceData workspace, StrollConfig config, string? identityId)
+        {
+            var savedMap = config.GroupSettings
+                .GroupBy(x => x.GroupId, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
 
             _allGroups.Clear();
-            foreach (var g in workspace.Groups)
+            foreach (var g in workspace.GetGroupsForIdentity(identityId))
             {
                 savedMap.TryGetValue(g.GroupId, out var saved);
                 _allGroups.Add(new StrollGroupItem
@@ -82,21 +117,20 @@ namespace FbAutoPoster.Views
                 });
             }
 
-            TxtComments.Text = config.CommentTemplatesText;
-            TxtMinMinutes.Text = config.MinMinutesPerGroup.ToString();
-            TxtMaxMinutes.Text = config.MaxMinutesPerGroup.ToString();
-            TxtMaxPosts.Text = config.MaxPostsPerGroup.ToString();
-            TxtMinPostDelay.Text = config.MinPostDelaySeconds.ToString();
-            TxtMaxPostDelay.Text = config.MaxPostDelaySeconds.ToString();
-            TxtMinGroupDelay.Text = config.MinGroupDelaySeconds.ToString();
-            TxtMaxGroupDelay.Text = config.MaxGroupDelaySeconds.ToString();
-            SelectBrowserCombo(string.IsNullOrWhiteSpace(config.PreferredBrowserChannel)
-                ? workspace.PreferredBrowserChannel
-                : config.PreferredBrowserChannel);
-
-            UpdateCommentCount();
+            TxtSearchGroup.Text = string.Empty;
+            DgStrollGroups.ItemsSource = _allGroups;
             UpdateSelectionSummary();
             SyncMasterActionCheckboxes();
+        }
+
+        private void CboIdentity_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_isLoadingData) return;
+
+            SaveCurrentConfig();
+            var identity = GetSelectedIdentity();
+            LoadGroupsForIdentity(_storage.LoadWorkspace(), _storage.LoadStrollConfig(), identity?.Id);
+            SelectedIdentityChanged?.Invoke(identity);
         }
 
         private void SaveCurrentConfig()
@@ -108,6 +142,24 @@ namespace FbAutoPoster.Views
             int maxPostDelay = Math.Max(minPostDelay, ParseIntOrDefault(TxtMaxPostDelay.Text, 12, minPostDelay));
             int minGroupDelay = ParseIntOrDefault(TxtMinGroupDelay.Text, 15, 3);
             int maxGroupDelay = Math.Max(minGroupDelay, ParseIntOrDefault(TxtMaxGroupDelay.Text, 35, minGroupDelay));
+
+            // Giữ lại cấu hình tick của các nhóm thuộc tư cách khác khi lưu
+            var existingConfig = _storage.LoadStrollConfig();
+            var mergedSettings = existingConfig.GroupSettings
+                .GroupBy(x => x.GroupId, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+
+            foreach (var g in _allGroups)
+            {
+                mergedSettings[g.GroupId] = new StrollGroupSetting
+                {
+                    GroupId = g.GroupId,
+                    IsSelected = g.IsSelected,
+                    DoLike = g.DoLike,
+                    DoFollow = g.DoFollow,
+                    DoComment = g.DoComment
+                };
+            }
 
             var config = new StrollConfig
             {
@@ -121,14 +173,7 @@ namespace FbAutoPoster.Views
                 MinGroupDelaySeconds = minGroupDelay,
                 MaxGroupDelaySeconds = maxGroupDelay,
                 PreferredBrowserChannel = GetSelectedBrowserChannel(),
-                GroupSettings = _allGroups.Select(g => new StrollGroupSetting
-                {
-                    GroupId = g.GroupId,
-                    IsSelected = g.IsSelected,
-                    DoLike = g.DoLike,
-                    DoFollow = g.DoFollow,
-                    DoComment = g.DoComment
-                }).ToList()
+                GroupSettings = mergedSettings.Values.ToList()
             };
 
             _storage.SaveStrollConfig(config);

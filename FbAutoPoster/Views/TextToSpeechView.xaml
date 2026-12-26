@@ -1,0 +1,175 @@
+<UserControl x:Class="FbAutoPoster.Views.TextToSpeechView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Background="#F3F4F6">
+
+    <Grid Margin="8">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="80"/>
+        </Grid.RowDefinitions>
+
+        <!-- KHU VỰC CHÍNH: 2 CỘT -->
+        <Grid Grid.Row="0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="310"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- CỘT TRÁI: VĂN BẢN CẦN ĐỌC + TRÌNH PHÁT AUDIO -->
+            <Border Grid.Column="0" Background="White" BorderBrush="#E5E7EB" BorderThickness="1" CornerRadius="8" Padding="8" Margin="0,0,8,0">
+                <DockPanel>
+                    <!-- Header nhập văn bản -->
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                            <Button Content="Mở .txt" Click="BtnOpenTextFile_Click" Padding="7,2" FontSize="11" Margin="0,0,4,0"
+                                    ToolTip="Nạp nội dung từ tệp văn bản (.txt)"/>
+                            <Button Content="Dán" Click="BtnPasteText_Click" Padding="7,2" FontSize="11" Margin="0,0,4,0"/>
+                            <Button Content="Xóa" Click="BtnClearText_Click" Padding="7,2" FontSize="11" Foreground="#DC2626"/>
+                        </StackPanel>
+
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="1. NỘI DUNG VĂN BẢN (TEXT TO SPEECH)" FontWeight="Bold" FontSize="12" Foreground="#111827"/>
+                            <TextBlock x:Name="TxtTextStats" Text="0 ký tự • 0 đoạn" FontSize="11" Foreground="#0D9488" FontWeight="SemiBold" Margin="0,1,0,0"/>
+                        </StackPanel>
+                    </DockPanel>
+
+                    <!-- Trình phát âm thanh xem trước dưới cùng -->
+                    <Border DockPanel.Dock="Bottom" Background="#F9FAFB" BorderBrush="#E5E7EB" BorderThickness="1" CornerRadius="6" Padding="8,6" Margin="0,8,0,0">
+                        <StackPanel>
+                            <DockPanel Margin="0,0,0,4">
+                                <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button x:Name="BtnPlayPause" Content="▶ Nghe" Click="BtnPlayPause_Click"
+                                            IsEnabled="False" Padding="9,3" FontSize="11.5" FontWeight="SemiBold" Margin="0,0,5,0"
+                                            Background="#EEF2FF" BorderBrush="#C7D2FE" Foreground="#3730A3"/>
+                                    <Button x:Name="BtnStopAudio" Content="⏹ Dừng" Click="BtnStopAudio_Click"
+                                            IsEnabled="False" Padding="8,3" FontSize="11.5" Margin="0,0,8,0"/>
+                                </StackPanel>
+
+                                <TextBlock x:Name="TxtPlaybackTime" DockPanel.Dock="Right" Text="00:00 / 00:00"
+                                           FontFamily="Consolas" FontSize="11" Foreground="#4B5563" VerticalAlignment="Center" Margin="8,0,0,0"/>
+
+                                <Slider x:Name="SldProgress" Minimum="0" Maximum="100" Value="0"
+                                        VerticalAlignment="Center" IsMoveToPointEnabled="True"
+                                        PreviewMouseLeftButtonDown="SldProgress_MouseDown"
+                                        PreviewMouseLeftButtonUp="SldProgress_MouseUp"/>
+                            </DockPanel>
+
+                            <DockPanel>
+                                <Button DockPanel.Dock="Right" Content="Mở thư mục" Click="BtnOpenOutputFolder_Click"
+                                        Padding="7,2" FontSize="10.5" Margin="8,0,0,0"/>
+                                <TextBlock x:Name="TxtCurrentAudioFile" Text="Chưa có file âm thanh — nhập văn bản rồi bấm 'Tạo &amp; Nghe' hoặc 'Xuất file'."
+                                           FontSize="10.5" Foreground="#6B7280" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                            </DockPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Ô nhập văn bản -->
+                    <TextBox x:Name="TxtInput"
+                             AcceptsReturn="True"
+                             TextWrapping="Wrap"
+                             VerticalScrollBarVisibility="Auto"
+                             FontSize="13"
+                             Padding="8"
+                             TextChanged="TxtInput_TextChanged"/>
+                </DockPanel>
+            </Border>
+
+            <!-- CỘT PHẢI: CẤU HÌNH GIỌNG ĐỌC & ĐIỀU KHIỂN -->
+            <Border Grid.Column="1" Background="White" BorderBrush="#E5E7EB" BorderThickness="1" CornerRadius="8" Padding="8">
+                <DockPanel>
+                    <!-- Nút điều khiển dưới cùng -->
+                    <StackPanel DockPanel.Dock="Bottom" Margin="0,6,0,0">
+                        <Button Content="Lưu cấu hình" Click="BtnSaveConfig_Click" Height="26" Margin="0,0,0,5"
+                                Background="#EFF6FF" BorderBrush="#BFDBFE" Foreground="#1D4ED8" FontWeight="SemiBold" FontSize="11.5"/>
+
+                        <Grid Margin="0,0,0,4">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="5"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+
+                            <Button x:Name="BtnSynthesizePlay" Grid.Column="0" Content="▶ TẠO &amp; NGHE"
+                                    Click="BtnSynthesizePlay_Click" Height="34"
+                                    Background="#2563EB" BorderBrush="#2563EB" Foreground="White" FontWeight="Bold" FontSize="11.5"/>
+
+                            <Button x:Name="BtnExportAudio" Grid.Column="2" Content="💾 XUẤT FILE"
+                                    Click="BtnExportAudio_Click" Height="34"
+                                    Background="#16A34A" BorderBrush="#16A34A" Foreground="White" FontWeight="Bold" FontSize="11.5"/>
+                        </Grid>
+
+                        <Button x:Name="BtnCancelSynth" Content="HỦY ĐANG TỔNG HỢP" Click="BtnCancelSynth_Click"
+                                Visibility="Collapsed" Height="28" FontSize="11" FontWeight="Bold"
+                                Background="#DC2626" BorderBrush="#DC2626" Foreground="White"/>
+                    </StackPanel>
+
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel>
+                            <TextBlock Text="2. CẤU HÌNH GIỌNG ĐỌC" FontWeight="Bold" FontSize="12" Foreground="#111827" Margin="0,0,0,6"/>
+
+                            <TextBlock Text="Bộ tổng hợp giọng đọc:" FontWeight="SemiBold" FontSize="11.5" Foreground="#374151" Margin="0,0,0,3"/>
+                            <ComboBox x:Name="CboEngine" Height="26" VerticalContentAlignment="Center" FontSize="11.5"
+                                      SelectedIndex="0" SelectionChanged="CboEngine_SelectionChanged" Margin="0,0,0,8">
+                                <ComboBoxItem Content="Online — Tiếng Việt &amp; Đa ngôn ngữ (MP3)" Tag="online"/>
+                                <ComboBoxItem Content="Offline — Windows SAPI (WAV)" Tag="sapi"/>
+                            </ComboBox>
+
+                            <TextBlock Text="Ngôn ngữ / Giọng đọc:" FontWeight="SemiBold" FontSize="11.5" Foreground="#374151" Margin="0,0,0,3"/>
+                            <ComboBox x:Name="CboVoice" DisplayMemberPath="DisplayName" Height="26" VerticalContentAlignment="Center"
+                                      FontSize="11.5" Margin="0,0,0,8"/>
+
+                            <Border Background="#F9FAFB" BorderBrush="#E5E7EB" BorderThickness="1" CornerRadius="6" Padding="8" Margin="0,0,0,8">
+                                <StackPanel>
+                                    <!-- Tốc độ đọc -->
+                                    <DockPanel Margin="0,0,0,2">
+                                        <TextBlock Text="Tốc độ đọc:" FontSize="11.5" Foreground="#374151"/>
+                                        <TextBlock x:Name="TxtSpeedValue" Text="1.0x" HorizontalAlignment="Right" FontSize="11.5" FontWeight="Bold" Foreground="#0D9488"/>
+                                    </DockPanel>
+                                    <Slider x:Name="SldSpeed" Minimum="0.5" Maximum="2.0" Value="1.0"
+                                            TickFrequency="0.1" IsSnapToTickEnabled="True"
+                                            ValueChanged="SldSpeed_ValueChanged" Margin="0,0,0,8"/>
+
+                                    <!-- Âm lượng -->
+                                    <DockPanel Margin="0,0,0,2">
+                                        <TextBlock Text="Âm lượng:" FontSize="11.5" Foreground="#374151"/>
+                                        <TextBlock x:Name="TxtVolumeValue" Text="100%" HorizontalAlignment="Right" FontSize="11.5" FontWeight="Bold" Foreground="#2563EB"/>
+                                    </DockPanel>
+                                    <Slider x:Name="SldVolume" Minimum="0" Maximum="100" Value="100"
+                                            TickFrequency="5" IsSnapToTickEnabled="True"
+                                            ValueChanged="SldVolume_ValueChanged" Margin="0,0,0,8"/>
+
+                                    <!-- Thư mục lưu mặc định -->
+                                    <TextBlock Text="Thư mục lưu file âm thanh:" FontSize="11.5" Foreground="#374151" Margin="0,0,0,3"/>
+                                    <DockPanel>
+                                        <Button DockPanel.Dock="Right" Content="..." Width="28" Height="25" Padding="0" Margin="4,0,0,0"
+                                                Click="BtnPickOutputFolder_Click" ToolTip="Chọn thư mục lưu file âm thanh"/>
+                                        <TextBox x:Name="TxtOutputFolder" Height="25" VerticalContentAlignment="Center" FontSize="11" IsReadOnly="True"/>
+                                    </DockPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <Border Background="#F0FDFA" BorderBrush="#99F6E4" BorderThickness="1" CornerRadius="6" Padding="8">
+                                <TextBlock Text="Mẹo: Chế độ Online tự tách văn bản dài theo dấu câu thành từng đoạn mượt mà và ghép thành 1 file MP3 hoàn chỉnh (không cần API key)."
+                                           TextWrapping="Wrap" FontSize="10.5" Foreground="#115E59" LineHeight="15"/>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+                </DockPanel>
+            </Border>
+        </Grid>
+
+        <!-- NHẬT KÝ HOẠT ĐỘNG -->
+        <Border Grid.Row="1" Background="White" BorderBrush="#E5E7EB" BorderThickness="1" CornerRadius="8" Padding="6" Margin="0,8,0,0">
+            <DockPanel>
+                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,3">
+                    <TextBlock Text="NHẬT KÝ TEXT TO SPEECH" FontWeight="Bold" FontSize="11" Foreground="#374151" VerticalAlignment="Center"/>
+                    <Button Content="Xóa log" Click="BtnClearLog_Click" HorizontalAlignment="Right" Padding="6,1" FontSize="10.5"/>
+                </DockPanel>
+                <TextBox x:Name="TxtLog" IsReadOnly="True" VerticalScrollBarVisibility="Auto"
+                         TextWrapping="Wrap" FontFamily="Consolas" FontSize="11"
+                         Background="#111827" Foreground="#E5E7EB" BorderThickness="0" Padding="5"/>
+            </DockPanel>
+        </Border>
+    </Grid>
+</UserControl>

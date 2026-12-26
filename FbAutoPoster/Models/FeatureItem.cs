@@ -8,7 +8,8 @@ namespace FbAutoPoster.Models
     {
         Facebook,
         TikTok,
-        YouTube
+        YouTube,
+        Utilities
     }
 
     public class PlatformAuthState
@@ -26,6 +27,9 @@ namespace FbAutoPoster.Models
         public string BadgeBackground { get; set; } = "#EFF6FF";
         public string BadgeForeground { get; set; } = "#1D4ED8";
         public string CountText { get; set; } = string.Empty;
+
+        // Ẩn cụm Đăng nhập / Đăng xuất / Đồng bộ đối với danh mục không cần tài khoản (vd: Tiện ích)
+        public bool ShowAuthControls { get; set; } = true;
 
         // Trạng thái đăng nhập & điều khiển ngay trên thanh tiêu đề nhóm nền tảng
         public bool IsLoggedIn { get; set; }

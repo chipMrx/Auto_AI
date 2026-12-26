@@ -19,10 +19,14 @@ namespace FbAutoPoster.Views
         private readonly ObservableCollection<LeaveGroupItem> _allGroups = new();
 
         private CancellationTokenSource? _cts;
+        private bool _isLoadingData;
 
         public bool IsBusy { get; private set; }
         public int LastLeftCount { get; private set; }
         public event Action<bool>? BusyStateChanged;
+        public event Action<PostingIdentity?>? SelectedIdentityChanged;
+
+        public PostingIdentity? GetSelectedIdentity() => CboIdentity.SelectedItem as PostingIdentity;
 
         public LeaveGroupsView()
         {
@@ -53,42 +57,70 @@ namespace FbAutoPoster.Views
 
         private void LoadData()
         {
-            var workspace = _storage.LoadWorkspace();
-            var config = _storage.LoadLeaveGroupConfig();
+            _isLoadingData = true;
+            try
+            {
+                var workspace = _storage.LoadWorkspace();
+                var config = _storage.LoadLeaveGroupConfig();
 
-            _identities.Clear();
-            foreach (var id in workspace.Identities)
-                _identities.Add(id);
+                string? previousIdentityId = (CboIdentity.SelectedItem as PostingIdentity)?.Id;
+                var previouslySelected = new HashSet<string>(
+                    _allGroups.Where(g => g.IsSelected).Select(g => g.GroupId),
+                    StringComparer.OrdinalIgnoreCase);
 
-            var selected = _identities.FirstOrDefault(x => x.Id == config.SelectedIdentityId)
-                           ?? _identities.FirstOrDefault();
-            if (selected != null)
-                CboIdentity.SelectedItem = selected;
+                _identities.Clear();
+                foreach (var id in workspace.Identities)
+                    _identities.Add(id);
 
-            var previouslySelected = new HashSet<string>(
-                _allGroups.Where(g => g.IsSelected).Select(g => g.GroupId),
-                StringComparer.OrdinalIgnoreCase);
+                var selected = _identities.FirstOrDefault(x => x.Id == (previousIdentityId ?? config.SelectedIdentityId))
+                               ?? _identities.FirstOrDefault(x => x.Id == config.SelectedIdentityId)
+                               ?? _identities.FirstOrDefault();
+                if (selected != null)
+                    CboIdentity.SelectedItem = selected;
 
+                bool keepSelection = string.Equals(previousIdentityId, selected?.Id, StringComparison.OrdinalIgnoreCase);
+                LoadGroupsForIdentity(workspace, selected?.Id, keepSelection ? previouslySelected : null);
+
+                TxtMinDelay.Text = config.MinDelaySeconds.ToString();
+                TxtMaxDelay.Text = config.MaxDelaySeconds.ToString();
+                ChkRemoveAfterLeave.IsChecked = config.RemoveFromSavedListAfterLeave;
+                SelectBrowserCombo(string.IsNullOrWhiteSpace(config.PreferredBrowserChannel)
+                    ? workspace.PreferredBrowserChannel
+                    : config.PreferredBrowserChannel);
+            }
+            finally
+            {
+                _isLoadingData = false;
+            }
+
+            SelectedIdentityChanged?.Invoke(GetSelectedIdentity());
+        }
+
+        private void LoadGroupsForIdentity(AccountWorkspaceData workspace, string? identityId, HashSet<string>? selectedIds = null)
+        {
             _allGroups.Clear();
-            foreach (var g in workspace.Groups)
+            foreach (var g in workspace.GetGroupsForIdentity(identityId))
             {
                 _allGroups.Add(new LeaveGroupItem
                 {
                     GroupId = g.GroupId,
                     GroupName = g.GroupName,
                     GroupUrl = g.GroupUrl,
-                    IsSelected = previouslySelected.Contains(g.GroupId)
+                    IsSelected = selectedIds != null && selectedIds.Contains(g.GroupId)
                 });
             }
 
-            TxtMinDelay.Text = config.MinDelaySeconds.ToString();
-            TxtMaxDelay.Text = config.MaxDelaySeconds.ToString();
-            ChkRemoveAfterLeave.IsChecked = config.RemoveFromSavedListAfterLeave;
-            SelectBrowserCombo(string.IsNullOrWhiteSpace(config.PreferredBrowserChannel)
-                ? workspace.PreferredBrowserChannel
-                : config.PreferredBrowserChannel);
-
             ApplyFilter();
+        }
+
+        private void CboIdentity_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_isLoadingData) return;
+
+            SaveCurrentConfig();
+            var identity = GetSelectedIdentity();
+            LoadGroupsForIdentity(_storage.LoadWorkspace(), identity?.Id);
+            SelectedIdentityChanged?.Invoke(identity);
         }
 
         private void SaveCurrentConfig()
@@ -288,7 +320,7 @@ namespace FbAutoPoster.Views
 
                 if (!dryRun && removeFromSaved && leftGroupIds.Count > 0)
                 {
-                    RemoveLeftGroupsFromWorkspace(leftGroupIds);
+                    RemoveLeftGroupsFromWorkspace(identity.Id, leftGroupIds);
                 }
 
                 AppendLog($"=== HOÀN TẤT RỜI NHÓM: Đã rời {LastLeftCount}/{selectedGroups.Count} nhóm ===");
@@ -297,7 +329,7 @@ namespace FbAutoPoster.Views
             {
                 if (!dryRun && removeFromSaved && leftGroupIds.Count > 0)
                 {
-                    RemoveLeftGroupsFromWorkspace(leftGroupIds);
+                    RemoveLeftGroupsFromWorkspace(identity.Id, leftGroupIds);
                 }
                 AppendLog($"=== ĐÃ DỪNG RỜI NHÓM (Đã rời trước khi dừng: {LastLeftCount} nhóm) ===");
             }
@@ -313,18 +345,20 @@ namespace FbAutoPoster.Views
             }
         }
 
-        private void RemoveLeftGroupsFromWorkspace(HashSet<string> leftGroupIds)
+        private void RemoveLeftGroupsFromWorkspace(string identityId, HashSet<string> leftGroupIds)
         {
             try
             {
                 var workspace = _storage.LoadWorkspace();
-                int before = workspace.Groups.Count;
-                workspace.Groups = workspace.Groups
+                var currentList = workspace.GetGroupsForIdentity(identityId);
+                int before = currentList.Count;
+                var remaining = currentList
                     .Where(g => !leftGroupIds.Contains(g.GroupId))
                     .ToList();
-                int removed = before - workspace.Groups.Count;
+                int removed = before - remaining.Count;
                 if (removed > 0)
                 {
+                    workspace.SetGroupsForIdentity(identityId, remaining);
                     _storage.SaveWorkspace(workspace);
                     Dispatcher.Invoke(() =>
                     {
@@ -333,7 +367,7 @@ namespace FbAutoPoster.Views
                             _allGroups.Remove(item);
                         ApplyFilter();
                     });
-                    AppendLog($"Đã tự động gỡ {removed} nhóm vừa rời khỏi danh sách nhóm đã lưu.");
+                    AppendLog($"Đã tự động gỡ {removed} nhóm vừa rời khỏi danh sách nhóm đã lưu của tư cách hiện tại.");
                 }
             }
             catch (Exception ex)

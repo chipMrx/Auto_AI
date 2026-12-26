@@ -19,6 +19,7 @@ namespace FbAutoPoster
         private const string UnfollowAllFeatureId = "unfollow_all";
         private const string LeaveGroupsFeatureId = "leave_groups";
         private const string VisitFriendsFeatureId = "visit_friends";
+        private const string TextToSpeechFeatureId = "util_tts";
 
         private readonly StorageService _storage = new();
         private readonly FacebookPlaywrightService _fbService = new();
@@ -30,12 +31,14 @@ namespace FbAutoPoster
         private readonly FeatureItem _unfollowFeature;
         private readonly FeatureItem _leaveGroupsFeature;
         private readonly FeatureItem _visitFriendsFeature;
+        private readonly FeatureItem _ttsFeature;
 
         private AutoPosterView? _autoPosterView;
         private StrollView? _strollView;
         private UnfollowView? _unfollowView;
         private LeaveGroupsView? _leaveGroupsView;
         private VisitFriendsView? _visitFriendsView;
+        private TextToSpeechView? _ttsView;
 
         private FeaturePlatform _activeDetailPlatform = FeaturePlatform.Facebook;
         private readonly PlatformAuthState _fbAuth = new();
@@ -187,6 +190,26 @@ namespace FbAutoPoster
                 IsEnabled = false
             });
 
+            // ====== DANH MỤC TIỆN ÍCH ======
+            _ttsFeature = new FeatureItem
+            {
+                Id = TextToSpeechFeatureId,
+                Platform = FeaturePlatform.Utilities,
+                Category = "Tiện ích",
+                Name = "Text to Speech",
+                Subtitle = "Chuyển văn bản thành giọng nói (MP3 / WAV)",
+                Description = "Chuyển văn bản tiếng Việt hoặc đa ngôn ngữ thành giọng đọc tự nhiên, nghe thử trực tiếp với chỉnh tốc độ/âm lượng và xuất file MP3 hoặc WAV offline.",
+                IconGlyph = "🔊",
+                AccentColor = "#0D9488",
+                AccentLightColor = "#F0FDFA",
+                StatusText = "Sẵn sàng",
+                StatusBackground = "#ECFDF5",
+                StatusForeground = "#047857",
+                IsAvailable = true,
+                IsEnabled = true
+            };
+            _features.Add(_ttsFeature);
+
             _featureHubView.FeatureSelected += OnFeatureSelected;
             _featureHubView.LoginRequested += platform => HandlePlatformLogin(platform);
             _featureHubView.LogoutRequested += platform => HandlePlatformLogout(platform);
@@ -264,11 +287,30 @@ namespace FbAutoPoster
             BtnDetailLogin.IsEnabled = !anyBusy;
             BtnDetailLogout.IsEnabled = !anyBusy && activeAuth.IsLoggedIn;
             BtnDetailSyncGroups.IsEnabled = !anyBusy;
+            UpdateDetailSyncButtonTooltip();
+        }
+
+        private PostingIdentity? GetActiveDetailSelectedIdentity()
+        {
+            if (MainContentHost.Content is AutoPosterView ap) return ap.GetSelectedIdentity();
+            if (MainContentHost.Content is StrollView st) return st.GetSelectedIdentity();
+            if (MainContentHost.Content is LeaveGroupsView lg) return lg.GetSelectedIdentity();
+            if (MainContentHost.Content is UnfollowView uf) return uf.GetSelectedIdentity();
+            if (MainContentHost.Content is VisitFriendsView vf) return vf.GetSelectedIdentity();
+            return null;
+        }
+
+        private void UpdateDetailSyncButtonTooltip()
+        {
+            var selected = GetActiveDetailSelectedIdentity();
+            BtnDetailSyncGroups.ToolTip = selected != null
+                ? $"Đồng bộ nhóm cho tư cách đang chọn: {selected.DisplayName}"
+                : "Đồng bộ danh sách nhóm theo tư cách đang chọn";
         }
 
         private void BtnDetailLogin_Click(object sender, RoutedEventArgs e) => HandlePlatformLogin(_activeDetailPlatform);
         private void BtnDetailLogout_Click(object sender, RoutedEventArgs e) => HandlePlatformLogout(_activeDetailPlatform);
-        private void BtnDetailSyncGroups_Click(object sender, RoutedEventArgs e) => HandlePlatformSync(_activeDetailPlatform);
+        private void BtnDetailSyncGroups_Click(object sender, RoutedEventArgs e) => HandlePlatformSync(_activeDetailPlatform, GetActiveDetailSelectedIdentity());
 
         private async void HandlePlatformLogin(FeaturePlatform platform)
         {
@@ -355,7 +397,7 @@ namespace FbAutoPoster
             }
         }
 
-        private async void HandlePlatformSync(FeaturePlatform platform)
+        private async void HandlePlatformSync(FeaturePlatform platform, PostingIdentity? targetIdentity = null)
         {
             if (platform != FeaturePlatform.Facebook)
             {
@@ -372,35 +414,94 @@ namespace FbAutoPoster
             var workspace = _storage.LoadWorkspace();
             string channel = string.IsNullOrWhiteSpace(workspace.PreferredBrowserChannel) ? "chrome" : workspace.PreferredBrowserChannel;
 
-            SetMenuBusyState(true, "Đang đồng bộ nhóm & Fanpage từ Facebook...");
+            bool syncSingleIdentity = targetIdentity != null;
+            SetMenuBusyState(true, syncSingleIdentity
+                ? $"Đang đồng bộ nhóm cho {targetIdentity!.DisplayName}..."
+                : "Đang đồng bộ tất cả nhóm theo mọi tư cách đăng nhập...");
             _menuCts = new CancellationTokenSource();
             try
             {
-                var sync = await _fbService.SyncGroupsAndIdentitiesAsync(channel, LogFromTopBar, _menuCts.Token);
+                if (syncSingleIdentity)
+                {
+                    var (groups, resolvedPersonalName) = await _fbService.SyncGroupsForIdentityAsync(
+                        targetIdentity!,
+                        channel,
+                        LogFromTopBar,
+                        _menuCts.Token);
 
-                var latest = _storage.LoadWorkspace();
-                if (sync.Identities.Count > 0)
-                    latest.Identities = sync.Identities;
-                if (sync.Groups.Count > 0)
-                    latest.Groups = sync.Groups;
+                    var latest = _storage.LoadWorkspace();
+                    latest.SetGroupsForIdentity(targetIdentity!.Id, groups);
+                    latest.IsFacebookLoggedIn = true;
 
-                latest.IsFacebookLoggedIn = true;
-                latest.FacebookAccountName = sync.Identities.FirstOrDefault(x => x.Type == IdentityType.PersonalAccount)?.Name
-                                             ?? sync.Identities.FirstOrDefault()?.Name
-                                             ?? latest.FacebookAccountName;
-                _storage.SaveWorkspace(latest);
+                    if (!string.IsNullOrWhiteSpace(resolvedPersonalName))
+                    {
+                        latest.FacebookAccountName = resolvedPersonalName;
+                        var personalInWs = latest.Identities.FirstOrDefault(x => x.Type == IdentityType.PersonalAccount);
+                        if (personalInWs != null)
+                        {
+                            personalInWs.Name = resolvedPersonalName;
+                        }
+                    }
 
-                _fbAuth.IsLoggedIn = true;
-                _fbAuth.AccountName = latest.FacebookAccountName;
+                    _storage.SaveWorkspace(latest);
+                    _fbAuth.IsLoggedIn = true;
+                    if (!string.IsNullOrWhiteSpace(latest.FacebookAccountName))
+                        _fbAuth.AccountName = latest.FacebookAccountName;
 
-                _autoPosterView?.ReloadWorkspaceData();
-                _strollView?.ReloadWorkspaceData();
-                _unfollowView?.ReloadWorkspaceData();
-                _leaveGroupsView?.ReloadWorkspaceData();
-                _visitFriendsView?.ReloadWorkspaceData();
-                RefreshFeatureSummaries();
+                    _autoPosterView?.ReloadWorkspaceData();
+                    _strollView?.ReloadWorkspaceData();
+                    _unfollowView?.ReloadWorkspaceData();
+                    _leaveGroupsView?.ReloadWorkspaceData();
+                    _visitFriendsView?.ReloadWorkspaceData();
+                    RefreshFeatureSummaries();
 
-                LogFromTopBar($"Đã đồng bộ & cập nhật {latest.Groups.Count} nhóm, {latest.Identities.Count} tư cách cho toàn bộ tính năng.");
+                    LogFromTopBar($"Đã đồng bộ & lưu {groups.Count} nhóm cho tư cách '{targetIdentity.DisplayName}'.");
+                }
+                else
+                {
+                    var sync = await _fbService.SyncGroupsAndIdentitiesAsync(
+                        channel,
+                        LogFromTopBar,
+                        _menuCts.Token,
+                        workspace.Identities);
+
+                    var latest = _storage.LoadWorkspace();
+                    if (sync.Identities.Count > 0)
+                        latest.Identities = sync.Identities;
+
+                    if (sync.GroupsByIdentity.Count > 0)
+                    {
+                        foreach (var kv in sync.GroupsByIdentity)
+                        {
+                            latest.SetGroupsForIdentity(kv.Key, kv.Value);
+                        }
+                    }
+                    else if (sync.Groups.Count > 0)
+                    {
+                        var personalId = latest.Identities.FirstOrDefault(x => x.Type == IdentityType.PersonalAccount)?.Id ?? "acc_personal";
+                        latest.SetGroupsForIdentity(personalId, sync.Groups);
+                    }
+
+                    latest.IsFacebookLoggedIn = true;
+                    latest.FacebookAccountName = sync.Identities.FirstOrDefault(x => x.Type == IdentityType.PersonalAccount)?.Name
+                                                 ?? sync.Identities.FirstOrDefault()?.Name
+                                                 ?? latest.FacebookAccountName;
+                    _storage.SaveWorkspace(latest);
+
+                    _fbAuth.IsLoggedIn = true;
+                    _fbAuth.AccountName = latest.FacebookAccountName;
+
+                    _autoPosterView?.ReloadWorkspaceData();
+                    _strollView?.ReloadWorkspaceData();
+                    _unfollowView?.ReloadWorkspaceData();
+                    _leaveGroupsView?.ReloadWorkspaceData();
+                    _visitFriendsView?.ReloadWorkspaceData();
+                    RefreshFeatureSummaries();
+
+                    string breakdown = string.Join(", ", latest.Identities.Select(id =>
+                        $"{id.Name}: {latest.GetGroupsForIdentity(id.Id).Count} nhóm"));
+                    LogFromTopBar($"Đã đồng bộ tất cả {latest.Identities.Count} tư cách ({breakdown}).");
+                }
             }
             catch (OperationCanceledException)
             {
@@ -488,16 +589,17 @@ namespace FbAutoPoster
         private void RefreshFeatureSummaries()
         {
             var workspace = _storage.LoadWorkspace();
+            int totalUniqueGroups = workspace.GetTotalUniqueGroupCount();
 
             if (_autoPosterView != null)
             {
                 var stats = _autoPosterView.GetSummaryStats();
-                _autoPosterFeature.SummaryInfo = $"{stats.TemplateCount} mẫu bài đăng  •  {stats.GroupCount} nhóm  •  {stats.IdentityCount} tư cách đăng";
+                _autoPosterFeature.SummaryInfo = $"{stats.TemplateCount} mẫu bài đăng  •  {totalUniqueGroups} nhóm  •  {stats.IdentityCount} tư cách đăng";
             }
             else
             {
                 var templates = _storage.LoadTemplates();
-                _autoPosterFeature.SummaryInfo = $"{templates.Count} mẫu bài đăng  •  {workspace.Groups.Count} nhóm  •  {workspace.Identities.Count} tư cách đăng";
+                _autoPosterFeature.SummaryInfo = $"{templates.Count} mẫu bài đăng  •  {totalUniqueGroups} nhóm  •  {workspace.Identities.Count} tư cách đăng";
             }
 
             if (_strollView != null)
@@ -508,9 +610,14 @@ namespace FbAutoPoster
             else
             {
                 var strollCfg = _storage.LoadStrollConfig();
-                int selectedCount = strollCfg.GroupSettings.Count(x => x.IsSelected);
+                var strollGroups = workspace.GetGroupsForIdentity(
+                    !string.IsNullOrWhiteSpace(strollCfg.SelectedIdentityId)
+                        ? strollCfg.SelectedIdentityId
+                        : workspace.Identities.FirstOrDefault()?.Id);
+                var groupIdSet = new HashSet<string>(strollGroups.Select(g => g.GroupId), StringComparer.OrdinalIgnoreCase);
+                int selectedCount = strollCfg.GroupSettings.Count(x => x.IsSelected && groupIdSet.Contains(x.GroupId));
                 _strollFeature.SummaryInfo =
-                    $"Đã chọn {selectedCount}/{workspace.Groups.Count} nhóm  •  {strollCfg.MinMinutesPerGroup}–{strollCfg.MaxMinutesPerGroup} phút hoặc {strollCfg.MaxPostsPerGroup} bài/nhóm";
+                    $"Đã chọn {selectedCount}/{strollGroups.Count} nhóm  •  {strollCfg.MinMinutesPerGroup}–{strollCfg.MaxMinutesPerGroup} phút hoặc {strollCfg.MaxPostsPerGroup} bài/nhóm";
             }
 
             if (_unfollowView != null && _unfollowView.LastUnfollowedCount > 0)
@@ -533,7 +640,7 @@ namespace FbAutoPoster
             }
             else
             {
-                _leaveGroupsFeature.SummaryInfo = $"Hiện có {workspace.Groups.Count} nhóm đã đồng bộ sẵn để lọc và chọn rời";
+                _leaveGroupsFeature.SummaryInfo = $"Hiện có {totalUniqueGroups} nhóm đã đồng bộ theo {workspace.Identities.Count} tư cách";
             }
 
             if (_visitFriendsView != null)
@@ -550,6 +657,17 @@ namespace FbAutoPoster
                     ? $"Đã lưu {vfCfg.Targets.Count} bạn bè/theo dõi  •  {vfCfg.LikesPerProfile} bài Like/người"
                     : $"Quét tương tác & theo dõi  •  Like {vfCfg.LikesPerProfile} bài mới/người";
             }
+
+            if (_ttsView != null && _ttsView.GeneratedCount > 0)
+            {
+                _ttsFeature.SummaryInfo = $"Phiên này đã tạo {_ttsView.GeneratedCount} file âm thanh • MP3 / WAV";
+            }
+            else
+            {
+                var ttsCfg = _storage.LoadTtsConfig();
+                string modeLabel = ttsCfg.Engine == "sapi" ? "Windows Offline (WAV)" : $"Online ({ttsCfg.SelectedVoiceId}, MP3)";
+                _ttsFeature.SummaryInfo = $"Chế độ: {modeLabel}  •  Tốc độ {ttsCfg.Speed:0.0}x";
+            }
         }
 
         private void OnFeatureSelected(FeatureItem feature)
@@ -564,15 +682,19 @@ namespace FbAutoPoster
                 OpenUnfollow();
             else if (feature.Id == LeaveGroupsFeatureId)
                 OpenLeaveGroups();
+            else if (feature.Id == TextToSpeechFeatureId)
+                OpenTextToSpeech();
         }
 
         private void ActivateFeatureDetailChrome(FeaturePlatform platform, string featureName)
         {
             _activeDetailPlatform = platform;
             BtnBackToHub.Visibility = Visibility.Visible;
-            PanelDetailAuthBar.Visibility = Visibility.Visible;
-            TxtCurrentSection.Text = $"{platform}  ›  {featureName}";
-            Title = $"{AppDisplayName} — {platform} / {featureName}";
+            bool isUtility = platform == FeaturePlatform.Utilities;
+            PanelDetailAuthBar.Visibility = isUtility ? Visibility.Collapsed : Visibility.Visible;
+            string sectionLabel = isUtility ? "Tiện ích" : platform.ToString();
+            TxtCurrentSection.Text = $"{sectionLabel}  ›  {featureName}";
+            Title = $"{AppDisplayName} — {sectionLabel} / {featureName}";
             SyncAuthUIEverywhere();
         }
 
@@ -582,6 +704,7 @@ namespace FbAutoPoster
             {
                 _autoPosterView = new AutoPosterView();
                 _autoPosterView.BusyStateChanged += _ => UpdateRunningIndicators();
+                _autoPosterView.SelectedIdentityChanged += _ => UpdateDetailSyncButtonTooltip();
             }
 
             MainContentHost.Content = _autoPosterView;
@@ -594,6 +717,7 @@ namespace FbAutoPoster
             {
                 _strollView = new StrollView();
                 _strollView.BusyStateChanged += _ => UpdateRunningIndicators();
+                _strollView.SelectedIdentityChanged += _ => UpdateDetailSyncButtonTooltip();
             }
 
             MainContentHost.Content = _strollView;
@@ -606,6 +730,7 @@ namespace FbAutoPoster
             {
                 _unfollowView = new UnfollowView();
                 _unfollowView.BusyStateChanged += _ => UpdateRunningIndicators();
+                _unfollowView.SelectedIdentityChanged += _ => UpdateDetailSyncButtonTooltip();
             }
 
             MainContentHost.Content = _unfollowView;
@@ -618,6 +743,7 @@ namespace FbAutoPoster
             {
                 _leaveGroupsView = new LeaveGroupsView();
                 _leaveGroupsView.BusyStateChanged += _ => UpdateRunningIndicators();
+                _leaveGroupsView.SelectedIdentityChanged += _ => UpdateDetailSyncButtonTooltip();
             }
 
             MainContentHost.Content = _leaveGroupsView;
@@ -630,10 +756,23 @@ namespace FbAutoPoster
             {
                 _visitFriendsView = new VisitFriendsView();
                 _visitFriendsView.BusyStateChanged += _ => UpdateRunningIndicators();
+                _visitFriendsView.SelectedIdentityChanged += _ => UpdateDetailSyncButtonTooltip();
             }
 
             MainContentHost.Content = _visitFriendsView;
             ActivateFeatureDetailChrome(FeaturePlatform.Facebook, _visitFriendsFeature.Name);
+        }
+
+        private void OpenTextToSpeech()
+        {
+            if (_ttsView == null)
+            {
+                _ttsView = new TextToSpeechView();
+                _ttsView.BusyStateChanged += _ => UpdateRunningIndicators();
+            }
+
+            MainContentHost.Content = _ttsView;
+            ActivateFeatureDetailChrome(FeaturePlatform.Utilities, _ttsFeature.Name);
         }
 
         private bool IsAnyTaskRunning()
@@ -642,7 +781,8 @@ namespace FbAutoPoster
                || (_strollView?.IsBusy == true)
                || (_visitFriendsView?.IsBusy == true)
                || (_unfollowView?.IsBusy == true)
-               || (_leaveGroupsView?.IsBusy == true);
+               || (_leaveGroupsView?.IsBusy == true)
+               || (_ttsView?.IsBusy == true);
 
         private void UpdateRunningIndicators()
         {
@@ -653,12 +793,14 @@ namespace FbAutoPoster
                 bool visitFriendsBusy = _visitFriendsView?.IsBusy == true;
                 bool unfollowBusy = _unfollowView?.IsBusy == true;
                 bool leaveGroupsBusy = _leaveGroupsView?.IsBusy == true;
+                bool ttsBusy = _ttsView?.IsBusy == true;
 
                 UpdateFeatureCardStatus(_autoPosterFeature, autoPosterBusy);
                 UpdateFeatureCardStatus(_strollFeature, strollBusy);
                 UpdateFeatureCardStatus(_visitFriendsFeature, visitFriendsBusy);
                 UpdateFeatureCardStatus(_unfollowFeature, unfollowBusy);
                 UpdateFeatureCardStatus(_leaveGroupsFeature, leaveGroupsBusy);
+                UpdateFeatureCardStatus(_ttsFeature, ttsBusy);
 
                 var runningNames = new List<string>();
                 if (_isMenuBusy) runningNames.Add("Tài khoản/Đồng bộ");
@@ -667,6 +809,7 @@ namespace FbAutoPoster
                 if (visitFriendsBusy) runningNames.Add("Ghé thăm & Like");
                 if (unfollowBusy) runningNames.Add("Unfollow");
                 if (leaveGroupsBusy) runningNames.Add("Rời nhóm");
+                if (ttsBusy) runningNames.Add("Text to Speech");
 
                 if (runningNames.Count > 0)
                 {
@@ -731,6 +874,11 @@ namespace FbAutoPoster
                 _visitFriendsView?.CancelRunningOperation();
                 _unfollowView?.CancelRunningOperation();
                 _leaveGroupsView?.CancelRunningOperation();
+                _ttsView?.CancelRunningOperation();
+            }
+            else
+            {
+                _ttsView?.CancelRunningOperation();
             }
         }
     }
