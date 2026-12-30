@@ -32,6 +32,12 @@ namespace FbAutoPoster.Views
         private Point _dragStartPoint;
         private CancellationTokenSource? _cts;
         private TaskExecutionController? _execController;
+        private readonly object _payloadSync = new();
+        private AutoPostRunPayload? _committedPayload;
+        private AutoPostRunPayload? _pendingSavedPayload;
+        private readonly Dictionary<string, AutoPostRunPayload> _committedPayloadsByTemplate = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, AutoPostRunPayload> _pendingSavedPayloadsByTemplate = new(StringComparer.OrdinalIgnoreCase);
+        private int _payloadRevision;
         private bool _isLoadingData;
 
         public bool IsBusy { get; private set; }
@@ -141,6 +147,8 @@ namespace FbAutoPoster.Views
 
                 TxtMinDelay.Text = workspace.MinDelaySeconds.ToString();
                 TxtMaxDelay.Text = workspace.MaxDelaySeconds.ToString();
+                ChkAutoRepeat.IsChecked = workspace.AutoRepeatTemplates;
+                TxtRepeatIntervalMinutes.Text = Math.Max(0, workspace.RepeatIntervalMinutes).ToString();
                 SelectBrowserCombo(workspace.PreferredBrowserChannel);
 
                 _templates.Clear();
@@ -155,6 +163,7 @@ namespace FbAutoPoster.Views
             if (_templates.Count > 0)
                 LstTemplates.SelectedIndex = 0;
 
+            UpdateSelectedTemplateCount();
             UpdateSelectedGroupCount();
             SelectedIdentityChanged?.Invoke(GetSelectedIdentity());
         }
@@ -163,6 +172,8 @@ namespace FbAutoPoster.Views
         {
             int.TryParse(TxtMinDelay.Text, out int minDelay);
             int.TryParse(TxtMaxDelay.Text, out int maxDelay);
+            if (!int.TryParse(TxtRepeatIntervalMinutes.Text, out int repeatMinutes) || repeatMinutes < 0)
+                repeatMinutes = 5;
 
             var existing = _storage.LoadWorkspace();
             existing.Identities = _identities.ToList();
@@ -174,6 +185,8 @@ namespace FbAutoPoster.Views
             existing.PreferredBrowserChannel = GetSelectedBrowserChannel();
             existing.MinDelaySeconds = minDelay > 0 ? minDelay : 35;
             existing.MaxDelaySeconds = maxDelay >= minDelay && maxDelay > 0 ? maxDelay : 75;
+            existing.AutoRepeatTemplates = ChkAutoRepeat.IsChecked == true;
+            existing.RepeatIntervalMinutes = repeatMinutes;
             _storage.SaveWorkspace(existing);
         }
 
@@ -228,7 +241,120 @@ namespace FbAutoPoster.Views
             }
 
             _storage.SaveTemplates(_templates);
+            UpdateSelectedTemplateCount();
             AppendLog($"Đã lưu mẫu '{template.TemplateName}' ({template.SelectedGroupIds.Count} nhóm, {template.OrderedImagePaths.Count} ảnh).");
+
+            if (IsBusy)
+            {
+                if (string.IsNullOrWhiteSpace(TxtContent.Text) && _images.Count == 0)
+                {
+                    AppendLog("⚠ Mẫu vừa lưu đang trống cả nội dung lẫn hình ảnh nên chưa ghi nhận thay đổi cho chiến dịch đang chạy.");
+                }
+                else
+                {
+                    var staged = CreatePayloadSnapshotFromUi(template.Id, template.TemplateName, revision: 0);
+                    lock (_payloadSync)
+                    {
+                        _pendingSavedPayload = staged;
+                        if (!string.IsNullOrWhiteSpace(template.Id))
+                            _pendingSavedPayloadsByTemplate[template.Id] = staged;
+                    }
+
+                    if (IsPaused)
+                    {
+                        AppendLog($"📝 Đã ghi nhận cập nhật từ mẫu '{template.TemplateName}' ({staged.Content.Length} ký tự, {staged.OrderedImagePaths.Count} ảnh) — bấm '▶ Tiếp tục' để áp dụng cho lượt nhóm tiếp theo (lượt hiện tại giữ nguyên dữ liệu cũ; danh sách & thứ tự nhóm không đổi).");
+                    }
+                    else
+                    {
+                        AppendLog($"📝 Đã lưu mẫu '{template.TemplateName}'. Nếu muốn áp dụng dữ liệu mới cho lượt nhóm tiếp theo, hãy bấm '⏸ Tạm dừng' rồi bấm '▶ Tiếp tục'.");
+                    }
+                }
+            }
+        }
+
+        private void TemplateBatchCheckBox_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_isLoadingData) return;
+            UpdateSelectedTemplateCount();
+            _storage.SaveTemplates(_templates);
+        }
+
+        private void BtnSelectAllTemplates_Click(object sender, RoutedEventArgs e)
+        {
+            _isLoadingData = true;
+            try
+            {
+                foreach (var t in _templates) t.IsSelectedForBatch = true;
+            }
+            finally
+            {
+                _isLoadingData = false;
+            }
+            UpdateSelectedTemplateCount();
+            _storage.SaveTemplates(_templates);
+        }
+
+        private void BtnDeselectAllTemplates_Click(object sender, RoutedEventArgs e)
+        {
+            _isLoadingData = true;
+            try
+            {
+                foreach (var t in _templates) t.IsSelectedForBatch = false;
+            }
+            finally
+            {
+                _isLoadingData = false;
+            }
+            UpdateSelectedTemplateCount();
+            _storage.SaveTemplates(_templates);
+        }
+
+        private void UpdateSelectedTemplateCount()
+        {
+            if (TxtSelectedTemplateCount == null) return;
+            int selected = _templates.Count(t => t.IsSelectedForBatch);
+            TxtSelectedTemplateCount.Text = selected > 0
+                ? $"Chạy chuỗi: {selected}/{_templates.Count} mẫu"
+                : "Chạy chuỗi: 0 mẫu";
+        }
+
+        private AutoPostRunPayload CreatePayloadSnapshotFromUi(string templateId, string templateName, int revision)
+        {
+            if (!int.TryParse(TxtMinDelay.Text, out int minDelay) || minDelay < 5) minDelay = 35;
+            if (!int.TryParse(TxtMaxDelay.Text, out int maxDelay) || maxDelay < minDelay) maxDelay = Math.Max(minDelay, 75);
+
+            return new AutoPostRunPayload
+            {
+                Revision = revision,
+                TemplateId = templateId,
+                TemplateName = templateName,
+                Content = TxtContent.Text ?? string.Empty,
+                OrderedImagePaths = _images.Select(x => x.FilePath).ToList(),
+                MinDelaySeconds = minDelay,
+                MaxDelaySeconds = maxDelay,
+                DryRun = ChkDryRun.IsChecked == true
+            };
+        }
+
+        private AutoPostRunPayload GetCommittedPayloadSnapshot()
+        {
+            lock (_payloadSync)
+            {
+                return _committedPayload ?? new AutoPostRunPayload();
+            }
+        }
+
+        private AutoPostRunPayload? GetCommittedPayloadForTemplate(string templateId)
+        {
+            lock (_payloadSync)
+            {
+                if (!string.IsNullOrWhiteSpace(templateId) &&
+                    _committedPayloadsByTemplate.TryGetValue(templateId, out var found))
+                {
+                    return found;
+                }
+                return _committedPayload;
+            }
         }
 
         private void BtnDuplicateTemplate_Click(object sender, RoutedEventArgs e)
@@ -252,6 +378,7 @@ namespace FbAutoPoster.Views
 
             _templates.Add(clone);
             _storage.SaveTemplates(_templates);
+            UpdateSelectedTemplateCount();
             LstTemplates.SelectedItem = clone;
             AppendLog($"Đã nhân bản thành mẫu '{clone.TemplateName}'.");
         }
@@ -266,6 +393,7 @@ namespace FbAutoPoster.Views
 
             _templates.Remove(tpl);
             _storage.SaveTemplates(_templates);
+            UpdateSelectedTemplateCount();
             BtnNewTemplate_Click(sender, e);
             AppendLog($"Đã xóa mẫu '{tpl.TemplateName}'.");
         }
@@ -511,10 +639,243 @@ namespace FbAutoPoster.Views
             AppendLog($"Đã thêm Fanpage: {page.Name}");
         }
 
+        private AutoPostBatchEntry? BuildBatchEntryFromTemplate(
+            PostTemplate tpl,
+            AccountWorkspaceData workspace,
+            PostingIdentity? fallbackIdentity,
+            int minDelay,
+            int maxDelay,
+            bool dryRun)
+        {
+            if (string.IsNullOrWhiteSpace(tpl.Content) && (tpl.OrderedImagePaths == null || tpl.OrderedImagePaths.Count == 0))
+            {
+                AppendLog($"⚠ Bỏ qua mẫu '{tpl.TemplateName}': chưa có nội dung và chưa có hình ảnh.");
+                return null;
+            }
+
+            var identity = _identities.FirstOrDefault(x => string.Equals(x.Id, tpl.SelectedIdentityId, StringComparison.OrdinalIgnoreCase))
+                ?? fallbackIdentity
+                ?? _identities.FirstOrDefault();
+
+            if (identity == null)
+            {
+                AppendLog($"⚠ Bỏ qua mẫu '{tpl.TemplateName}': chưa có tư cách đăng hợp lệ.");
+                return null;
+            }
+
+            var selectedGroupIdSet = new HashSet<string>(tpl.SelectedGroupIds ?? new List<string>(), StringComparer.OrdinalIgnoreCase);
+            if (selectedGroupIdSet.Count == 0)
+            {
+                AppendLog($"⚠ Bỏ qua mẫu '{tpl.TemplateName}': chưa lưu nhóm đăng nào (hãy chọn nhóm rồi bấm 'Lưu / Cập nhật mẫu').");
+                return null;
+            }
+
+            // Nếu tư cách của mẫu trùng tư cách đang hiển thị trên UI -> ưu tiên dùng object _allGroups để trạng thái đăng hiện trực tiếp trên danh sách
+            string? currentUiIdentityId = GetSelectedIdentity()?.Id;
+            List<FacebookGroupItem> sourceGroups = string.Equals(identity.Id, currentUiIdentityId, StringComparison.OrdinalIgnoreCase)
+                ? _allGroups.ToList()
+                : workspace.GetGroupsForIdentity(identity.Id);
+
+            // Dự phòng nếu nhóm nằm ở tập Groups chung (workspace cũ)
+            var groupLookup = new Dictionary<string, FacebookGroupItem>(StringComparer.OrdinalIgnoreCase);
+            foreach (var g in sourceGroups)
+            {
+                if (!string.IsNullOrWhiteSpace(g.GroupId) && !groupLookup.ContainsKey(g.GroupId))
+                    groupLookup[g.GroupId] = g;
+            }
+            if (workspace.Groups != null)
+            {
+                foreach (var g in workspace.Groups)
+                {
+                    if (!string.IsNullOrWhiteSpace(g.GroupId) && !groupLookup.ContainsKey(g.GroupId))
+                        groupLookup[g.GroupId] = g;
+                }
+            }
+
+            var resolvedGroups = new List<FacebookGroupItem>();
+            foreach (var gid in tpl.SelectedGroupIds!)
+            {
+                if (groupLookup.TryGetValue(gid, out var found))
+                {
+                    found.LastPostStatus = string.Empty;
+                    resolvedGroups.Add(found);
+                }
+            }
+
+            if (resolvedGroups.Count == 0)
+            {
+                AppendLog($"⚠ Bỏ qua mẫu '{tpl.TemplateName}': không khớp được nhóm nào thuộc tư cách {identity.DisplayName}.");
+                return null;
+            }
+
+            var payload = new AutoPostRunPayload
+            {
+                Revision = 1,
+                TemplateId = tpl.Id,
+                TemplateName = tpl.TemplateName,
+                Content = tpl.Content ?? string.Empty,
+                OrderedImagePaths = (tpl.OrderedImagePaths ?? new List<string>()).ToList(),
+                MinDelaySeconds = minDelay,
+                MaxDelaySeconds = maxDelay,
+                DryRun = dryRun
+            };
+
+            return new AutoPostBatchEntry
+            {
+                TemplateId = tpl.Id,
+                TemplateName = tpl.TemplateName,
+                Identity = identity,
+                TargetGroups = resolvedGroups,
+                Payload = payload
+            };
+        }
+
         private async void BtnStartPost_Click(object sender, RoutedEventArgs e)
         {
+            if (!int.TryParse(TxtMinDelay.Text, out int minDelay) || minDelay < 5) minDelay = 35;
+            if (!int.TryParse(TxtMaxDelay.Text, out int maxDelay) || maxDelay < minDelay) maxDelay = Math.Max(minDelay, 75);
+            if (!int.TryParse(TxtRepeatIntervalMinutes.Text, out int repeatMinutes) || repeatMinutes < 0) repeatMinutes = 5;
+
+            SaveWorkspaceState();
+            bool dryRun = ChkDryRun.IsChecked == true;
+            bool autoRepeat = ChkAutoRepeat.IsChecked == true;
+            var checkedTemplates = _templates.Where(t => t.IsSelectedForBatch).ToList();
+
+            // CHẾ ĐỘ 1: Chạy tuần tự nhiều mẫu đã tích và/hoặc Tự động lặp lại
+            if (checkedTemplates.Count > 0 || autoRepeat)
+            {
+                var workspace = _storage.LoadWorkspace();
+                var fallbackIdentity = CboIdentity.SelectedItem as PostingIdentity;
+                var entries = new List<AutoPostBatchEntry>();
+
+                if (checkedTemplates.Count > 0)
+                {
+                    foreach (var tpl in checkedTemplates)
+                    {
+                        var entry = BuildBatchEntryFromTemplate(tpl, workspace, fallbackIdentity, minDelay, maxDelay, dryRun);
+                        if (entry != null) entries.Add(entry);
+                    }
+
+                    if (entries.Count == 0)
+                    {
+                        MessageBox.Show(
+                            "Các mẫu bài đăng được tích hiện chưa có đủ nội dung/ảnh hoặc chưa lưu nhóm nào.\nHãy mở từng mẫu, tích chọn nhóm rồi bấm 'Lưu / Cập nhật mẫu'.",
+                            "Chưa thể chạy chuỗi bài đăng",
+                            MessageBoxButton.OK,
+                            MessageBoxImage.Warning);
+                        return;
+                    }
+                }
+                else
+                {
+                    // Bật 'Tự động lặp lại' nhưng chưa tích ô nào ở cột 1 -> lặp lại chính bài đang mở trên màn hình
+                    var selectedGroups = _allGroups.Where(g => g.IsSelected).ToList();
+                    if (fallbackIdentity == null || selectedGroups.Count == 0 || (string.IsNullOrWhiteSpace(TxtContent.Text) && _images.Count == 0))
+                    {
+                        MessageBox.Show(
+                            "Hãy tích chọn các mẫu muốn lặp lại ở cột '1. MẪU BÀI' (hoặc chọn tư cách, nhóm và nhập nội dung cho bài đang mở).",
+                            "Thiếu thông tin",
+                            MessageBoxButton.OK,
+                            MessageBoxImage.Warning);
+                        return;
+                    }
+
+                    foreach (var g in selectedGroups) g.LastPostStatus = string.Empty;
+                    string currentTplId = _editingTemplate?.Id ?? "__current__";
+                    string currentTplName = string.IsNullOrWhiteSpace(TxtTemplateName.Text) ? "Bài đang soạn" : TxtTemplateName.Text.Trim();
+                    var singlePayload = CreatePayloadSnapshotFromUi(currentTplId, currentTplName, revision: 1);
+
+                    entries.Add(new AutoPostBatchEntry
+                    {
+                        TemplateId = currentTplId,
+                        TemplateName = currentTplName,
+                        Identity = fallbackIdentity,
+                        TargetGroups = selectedGroups,
+                        Payload = singlePayload
+                    });
+                }
+
+                lock (_payloadSync)
+                {
+                    _payloadRevision = 1;
+                    _committedPayload = entries[0].Payload;
+                    _pendingSavedPayload = null;
+                    _committedPayloadsByTemplate.Clear();
+                    _pendingSavedPayloadsByTemplate.Clear();
+                    foreach (var entry in entries)
+                    {
+                        _committedPayloadsByTemplate[entry.TemplateId] = entry.Payload;
+                    }
+                }
+
+                _execController = new TaskExecutionController();
+                _execController.ProgressChanged += snap =>
+                {
+                    ProgressTracker.UpdateFromSnapshot(snap);
+                    ProgressChanged?.Invoke(snap);
+                };
+                _execController.PauseStateChanged += paused => UpdatePauseButtonVisual(paused);
+
+                SetBusyState(true);
+                _cts = new CancellationTokenSource();
+
+                int totalGroups = entries.Sum(x => x.TargetGroups.Count);
+                try
+                {
+                    AppendLog($"=== BẮT ĐẦU {(autoRepeat ? "TỰ ĐỘNG LẶP LẠI" : "ĐĂNG TUẦN TỰ")} {(dryRun ? "(DRY RUN)" : "(ĐĂNG THẬT)")} | {entries.Count} bài đăng | {totalGroups} lượt nhóm/vòng" +
+                              (autoRepeat ? $" | Nghỉ giữa vòng: {repeatMinutes} phút ===" : " ==="));
+
+                    await _fbService.PostTemplatesSequentiallyAsync(
+                        entries,
+                        GetSelectedBrowserChannel(),
+                        autoRepeat,
+                        repeatMinutes,
+                        AppendLog,
+                        _cts.Token,
+                        _execController,
+                        GetCommittedPayloadForTemplate,
+                        () => entries.Select(e => new AutoPostBatchEntry
+                        {
+                            TemplateId = e.TemplateId,
+                            TemplateName = e.TemplateName,
+                            Identity = e.Identity,
+                            TargetGroups = e.TargetGroups,
+                            Payload = GetCommittedPayloadForTemplate(e.TemplateId) ?? e.Payload
+                        }).ToList());
+
+                    ProgressTracker.SetCompleted($"Hoàn tất chuỗi {entries.Count} bài đăng ({totalGroups} lượt nhóm).", totalGroups, totalGroups);
+                    AppendLog("=== HOÀN TẤT CHIẾN DỊCH ĐĂNG BÀI ===");
+                }
+                catch (OperationCanceledException)
+                {
+                    ProgressTracker.SetStopped("Đã dừng chiến dịch đăng bài.");
+                    AppendLog("=== ĐÃ DỪNG THEO YÊU CẦU NGƯỜI DÙNG ===");
+                }
+                catch (Exception ex)
+                {
+                    ProgressTracker.SetError(ex.Message);
+                    AppendLog($"LỖI NGHIÊM TRỌNG: {ex.Message}");
+                    MessageBox.Show(ex.Message, "Lỗi khi đăng bài", MessageBoxButton.OK, MessageBoxImage.Error);
+                }
+                finally
+                {
+                    lock (_payloadSync)
+                    {
+                        _committedPayload = null;
+                        _pendingSavedPayload = null;
+                        _committedPayloadsByTemplate.Clear();
+                        _pendingSavedPayloadsByTemplate.Clear();
+                        _payloadRevision = 0;
+                    }
+                    _execController = null;
+                    SetBusyState(false);
+                }
+                return;
+            }
+
+            // CHẾ ĐỘ 2: Đăng 1 bài đang mở (khi không tích mẫu nào ở cột 1 và không bật Tự động lặp lại)
             var identity = CboIdentity.SelectedItem as PostingIdentity;
-            var selectedGroups = _allGroups.Where(g => g.IsSelected).ToList();
+            var selectedSingleGroups = _allGroups.Where(g => g.IsSelected).ToList();
 
             if (identity == null)
             {
@@ -522,7 +883,7 @@ namespace FbAutoPoster.Views
                 return;
             }
 
-            if (selectedGroups.Count == 0)
+            if (selectedSingleGroups.Count == 0)
             {
                 MessageBox.Show("Vui lòng chọn ít nhất 1 nhóm để đăng bài.", "Thiếu thông tin");
                 return;
@@ -534,13 +895,17 @@ namespace FbAutoPoster.Views
                 return;
             }
 
-            if (!int.TryParse(TxtMinDelay.Text, out int minDelay) || minDelay < 5) minDelay = 35;
-            if (!int.TryParse(TxtMaxDelay.Text, out int maxDelay) || maxDelay < minDelay) maxDelay = Math.Max(minDelay, 75);
+            foreach (var g in selectedSingleGroups) g.LastPostStatus = string.Empty;
 
-            SaveWorkspaceState();
-            bool dryRun = ChkDryRun.IsChecked == true;
-
-            foreach (var g in selectedGroups) g.LastPostStatus = string.Empty;
+            var initialPayload = CreatePayloadSnapshotFromUi(_editingTemplate?.Id ?? string.Empty, TxtTemplateName.Text.Trim(), revision: 1);
+            lock (_payloadSync)
+            {
+                _payloadRevision = 1;
+                _committedPayload = initialPayload;
+                _pendingSavedPayload = null;
+                _committedPayloadsByTemplate.Clear();
+                _pendingSavedPayloadsByTemplate.Clear();
+            }
 
             _execController = new TaskExecutionController();
             _execController.ProgressChanged += snap =>
@@ -554,21 +919,22 @@ namespace FbAutoPoster.Views
             _cts = new CancellationTokenSource();
             try
             {
-                AppendLog($"=== BẮT ĐẦU {(dryRun ? "CHẠY THỬ (DRY RUN)" : "ĐĂNG BÀI THẬT")} | Tư cách: {identity.DisplayName} | {selectedGroups.Count} nhóm | {_images.Count} ảnh ===");
+                AppendLog($"=== BẮT ĐẦU {(dryRun ? "CHẠY THỬ (DRY RUN)" : "ĐĂNG BÀI THẬT")} | Tư cách: {identity.DisplayName} | {selectedSingleGroups.Count} nhóm | {initialPayload.OrderedImagePaths.Count} ảnh ===");
                 await _fbService.PostToGroupsAsync(
                     identity,
-                    selectedGroups,
-                    TxtContent.Text,
-                    _images.Select(x => x.FilePath).ToList(),
+                    selectedSingleGroups,
+                    initialPayload.Content,
+                    initialPayload.OrderedImagePaths,
                     GetSelectedBrowserChannel(),
-                    minDelay,
-                    maxDelay,
-                    dryRun,
+                    initialPayload.MinDelaySeconds,
+                    initialPayload.MaxDelaySeconds,
+                    initialPayload.DryRun,
                     AppendLog,
                     _cts.Token,
-                    _execController);
+                    _execController,
+                    GetCommittedPayloadSnapshot);
 
-                ProgressTracker.SetCompleted($"Hoàn tất đăng bài ({selectedGroups.Count} nhóm).", selectedGroups.Count, selectedGroups.Count);
+                ProgressTracker.SetCompleted($"Hoàn tất đăng bài ({selectedSingleGroups.Count} nhóm).", selectedSingleGroups.Count, selectedSingleGroups.Count);
                 AppendLog("=== HOÀN TẤT CHIẾN DỊCH ĐĂNG BÀI ===");
             }
             catch (OperationCanceledException)
@@ -584,6 +950,14 @@ namespace FbAutoPoster.Views
             }
             finally
             {
+                lock (_payloadSync)
+                {
+                    _committedPayload = null;
+                    _pendingSavedPayload = null;
+                    _committedPayloadsByTemplate.Clear();
+                    _pendingSavedPayloadsByTemplate.Clear();
+                    _payloadRevision = 0;
+                }
                 _execController = null;
                 SetBusyState(false);
             }
@@ -592,6 +966,68 @@ namespace FbAutoPoster.Views
         private void BtnPausePost_Click(object sender, RoutedEventArgs e)
         {
             if (_execController == null) return;
+
+            bool wasPaused = _execController.IsPaused;
+            if (wasPaused)
+            {
+                var appliedList = new List<AutoPostRunPayload>();
+                lock (_payloadSync)
+                {
+                    if (_pendingSavedPayloadsByTemplate.Count > 0)
+                    {
+                        foreach (var kv in _pendingSavedPayloadsByTemplate)
+                        {
+                            _payloadRevision++;
+                            var committed = new AutoPostRunPayload
+                            {
+                                Revision = _payloadRevision,
+                                TemplateId = kv.Value.TemplateId,
+                                TemplateName = kv.Value.TemplateName,
+                                Content = kv.Value.Content,
+                                OrderedImagePaths = kv.Value.OrderedImagePaths,
+                                MinDelaySeconds = kv.Value.MinDelaySeconds,
+                                MaxDelaySeconds = kv.Value.MaxDelaySeconds,
+                                DryRun = kv.Value.DryRun
+                            };
+                            _committedPayloadsByTemplate[kv.Key] = committed;
+                            if (_committedPayloadsByTemplate.ContainsKey("__current__"))
+                                _committedPayloadsByTemplate["__current__"] = committed;
+                            _committedPayload = committed;
+                            appliedList.Add(committed);
+                        }
+                        _pendingSavedPayloadsByTemplate.Clear();
+                        _pendingSavedPayload = null;
+                    }
+                    else if (_pendingSavedPayload != null)
+                    {
+                        _payloadRevision++;
+                        var committed = new AutoPostRunPayload
+                        {
+                            Revision = _payloadRevision,
+                            TemplateId = _pendingSavedPayload.TemplateId,
+                            TemplateName = _pendingSavedPayload.TemplateName,
+                            Content = _pendingSavedPayload.Content,
+                            OrderedImagePaths = _pendingSavedPayload.OrderedImagePaths,
+                            MinDelaySeconds = _pendingSavedPayload.MinDelaySeconds,
+                            MaxDelaySeconds = _pendingSavedPayload.MaxDelaySeconds,
+                            DryRun = _pendingSavedPayload.DryRun
+                        };
+                        _committedPayload = committed;
+                        _pendingSavedPayload = null;
+                        appliedList.Add(committed);
+                    }
+                }
+
+                if (appliedList.Count > 0)
+                {
+                    SaveWorkspaceState();
+                    foreach (var applied in appliedList)
+                    {
+                        AppendLog($"🔄 Đã chốt áp dụng dữ liệu mới từ mẫu '{applied.TemplateName}' (bản #{applied.Revision}: {applied.Content.Length} ký tự, {applied.OrderedImagePaths.Count} ảnh, nghỉ {applied.MinDelaySeconds}–{applied.MaxDelaySeconds}s, {(applied.DryRun ? "Dry Run" : "Đăng thật")}) — sẽ dùng cho lượt nhóm tiếp theo!");
+                    }
+                }
+            }
+
             bool paused = _execController.TogglePause();
             AppendLog(paused ? "⏸ Đã yêu cầu tạm dừng (sẽ dừng ngay tại bước an toàn kế tiếp)..." : "▶ Tiếp tục đăng bài...");
         }

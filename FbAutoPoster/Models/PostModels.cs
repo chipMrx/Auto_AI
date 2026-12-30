@@ -95,8 +95,10 @@ namespace FbAutoPoster.Models
             => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
     }
 
-    public class PostTemplate
+    public class PostTemplate : INotifyPropertyChanged
     {
+        private bool _isSelectedForBatch;
+
         public string Id { get; set; } = Guid.NewGuid().ToString("N");
         public string TemplateName { get; set; } = "Mẫu bài đăng mới";
         public string SelectedIdentityId { get; set; } = string.Empty;
@@ -106,8 +108,55 @@ namespace FbAutoPoster.Models
         public List<string> SelectedGroupIds { get; set; } = new();
         public DateTime UpdatedAt { get; set; } = DateTime.Now;
 
+        public bool IsSelectedForBatch
+        {
+            get => _isSelectedForBatch;
+            set
+            {
+                if (_isSelectedForBatch != value)
+                {
+                    _isSelectedForBatch = value;
+                    OnPropertyChanged();
+                }
+            }
+        }
+
         [JsonIgnore]
         public string SummaryText => $"{SelectedGroupIds.Count} nhóm • {OrderedImagePaths.Count} ảnh";
+
+        public event PropertyChangedEventHandler? PropertyChanged;
+
+        protected void OnPropertyChanged([CallerMemberName] string? propertyName = null)
+            => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+    }
+
+    /// <summary>
+    /// Bản chụp (snapshot) bất biến cho dữ liệu của 1 lượt đăng Auto Poster.
+    /// Đảm bảo lượt đang chạy giữ nguyên dữ liệu cũ, chỉ áp dụng dữ liệu mới khi người dùng bấm Lưu mẫu rồi Tiếp tục.
+    /// </summary>
+    public sealed class AutoPostRunPayload
+    {
+        public int Revision { get; init; } = 1;
+        public string TemplateId { get; init; } = string.Empty;
+        public string TemplateName { get; init; } = string.Empty;
+        public string Content { get; init; } = string.Empty;
+        public IReadOnlyList<string> OrderedImagePaths { get; init; } = Array.Empty<string>();
+        public int MinDelaySeconds { get; init; } = 35;
+        public int MaxDelaySeconds { get; init; } = 75;
+        public bool DryRun { get; init; }
+    }
+
+    /// <summary>
+    /// Một mục bài đăng trong hàng đợi đăng tuần tự / tự động lặp lại nhiều mẫu.
+    /// Mỗi bài giữ danh sách nhóm và tư cách đăng riêng theo mẫu bài đó.
+    /// </summary>
+    public sealed class AutoPostBatchEntry
+    {
+        public string TemplateId { get; init; } = string.Empty;
+        public string TemplateName { get; init; } = string.Empty;
+        public PostingIdentity Identity { get; init; } = new();
+        public List<FacebookGroupItem> TargetGroups { get; init; } = new();
+        public AutoPostRunPayload Payload { get; init; } = new();
     }
 
     public class AccountWorkspaceData
@@ -118,6 +167,8 @@ namespace FbAutoPoster.Models
         public string PreferredBrowserChannel { get; set; } = "chrome";
         public int MinDelaySeconds { get; set; } = 35;
         public int MaxDelaySeconds { get; set; } = 75;
+        public bool AutoRepeatTemplates { get; set; }
+        public int RepeatIntervalMinutes { get; set; } = 5;
         public bool IsFacebookLoggedIn { get; set; }
         public string FacebookAccountName { get; set; } = string.Empty;
 

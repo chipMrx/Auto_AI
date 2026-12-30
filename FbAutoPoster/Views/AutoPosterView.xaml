@@ -27,10 +27,21 @@
             <!-- 1. CỘT TRÁI: CÁC MẪU BÀI ĐĂNG ĐÃ LƯU -->
             <Border Grid.Column="0" Background="White" BorderBrush="#E5E7EB" BorderThickness="1" CornerRadius="8" Padding="8" Margin="0,0,8,0">
                 <DockPanel>
-                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
-                        <TextBlock Text="1. MẪU BÀI" FontWeight="Bold" FontSize="12" Foreground="#111827" VerticalAlignment="Center"/>
-                        <Button Content="+ Mới" Click="BtnNewTemplate_Click" HorizontalAlignment="Right" Padding="6,2" FontSize="11"/>
-                    </DockPanel>
+                    <StackPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                        <DockPanel Margin="0,0,0,4">
+                            <TextBlock Text="1. MẪU BÀI" FontWeight="Bold" FontSize="12" Foreground="#111827" VerticalAlignment="Center"/>
+                            <Button Content="+ Mới" Click="BtnNewTemplate_Click" HorizontalAlignment="Right" Padding="6,2" FontSize="11"/>
+                        </DockPanel>
+                        <DockPanel>
+                            <TextBlock x:Name="TxtSelectedTemplateCount" Text="Chạy chuỗi: 0 mẫu" FontSize="10.5" FontWeight="SemiBold" Foreground="#2563EB" VerticalAlignment="Center"/>
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                <Button Content="Hết" Click="BtnSelectAllTemplates_Click" Padding="4,1" FontSize="10" Margin="0,0,3,0"
+                                        ToolTip="Tích chọn tất cả mẫu bài để đăng tuần tự"/>
+                                <Button Content="Bỏ" Click="BtnDeselectAllTemplates_Click" Padding="4,1" FontSize="10"
+                                        ToolTip="Bỏ tích tất cả mẫu bài"/>
+                            </StackPanel>
+                        </DockPanel>
+                    </StackPanel>
 
                     <StackPanel DockPanel.Dock="Bottom" Margin="0,6,0,0">
                         <Button Content="Lưu / Cập nhật mẫu" Click="BtnSaveTemplate_Click" Height="28" Margin="0,0,0,5"
@@ -52,10 +63,18 @@
                              ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                         <ListBox.ItemTemplate>
                             <DataTemplate>
-                                <StackPanel Margin="3,3">
-                                    <TextBlock Text="{Binding TemplateName}" FontWeight="SemiBold" FontSize="12" Foreground="#111827" TextTrimming="CharacterEllipsis"/>
-                                    <TextBlock Text="{Binding SummaryText}" FontSize="10.5" Foreground="#6B7280" TextTrimming="CharacterEllipsis"/>
-                                </StackPanel>
+                                <DockPanel Margin="2,3">
+                                    <CheckBox DockPanel.Dock="Left"
+                                              IsChecked="{Binding IsSelectedForBatch, Mode=TwoWay}"
+                                              Checked="TemplateBatchCheckBox_Changed"
+                                              Unchecked="TemplateBatchCheckBox_Changed"
+                                              VerticalAlignment="Top" Margin="0,2,5,0"
+                                              ToolTip="Tích chọn để đăng tuần tự / tự động lặp lại mẫu này"/>
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding TemplateName}" FontWeight="SemiBold" FontSize="11.5" Foreground="#111827" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Text="{Binding SummaryText}" FontSize="10" Foreground="#6B7280" TextTrimming="CharacterEllipsis"/>
+                                    </StackPanel>
+                                </DockPanel>
                             </DataTemplate>
                         </ListBox.ItemTemplate>
                     </ListBox>
@@ -213,6 +232,19 @@
                                     <TextBlock Text="–" Margin="4,0" VerticalAlignment="Center"/>
                                     <TextBox x:Name="TxtMaxDelay" Text="75" Width="38" Height="22" FontSize="11.5" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"/>
                                 </StackPanel>
+
+                                <DockPanel Margin="0,0,0,5">
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="Nghỉ vòng (p):" VerticalAlignment="Center" FontSize="10.8" Foreground="#4B5563" Margin="4,0,4,0"/>
+                                        <TextBox x:Name="TxtRepeatIntervalMinutes" Text="5" Width="32" Height="21" FontSize="11"
+                                                 HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                                 ToolTip="Số phút nghỉ giữa 2 vòng lặp (nhập 0 để chỉ nghỉ theo khoảng nghỉ giữa nhóm)"/>
+                                    </StackPanel>
+                                    <CheckBox x:Name="ChkAutoRepeat" VerticalAlignment="Center"
+                                              ToolTip="Tự động lặp lại tuần tự từng bài đăng đã tích ở cột '1. MẪU BÀI', mỗi bài đăng lên đúng các nhóm đã lưu của bài đó">
+                                        <TextBlock Text="Tự động lặp lại" FontSize="11" FontWeight="SemiBold" Foreground="#1D4ED8"/>
+                                    </CheckBox>
+                                </DockPanel>
 
                                 <CheckBox x:Name="ChkDryRun" IsChecked="True" VerticalContentAlignment="Top">
                                     <TextBlock Text="Chạy thử (điền bài &amp; ảnh, KHÔNG bấm Đăng)" TextWrapping="Wrap" FontSize="11" Foreground="#B45309"/>

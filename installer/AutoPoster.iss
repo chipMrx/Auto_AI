@@ -1,6 +1,6 @@
 ; Inno Setup 6/7 Script for Auto Poster (Self-Contained .NET 8 x64 + Playwright)
 #define MyAppName "Auto Poster"
-#define MyAppVersion "1.0.1"
+#define MyAppVersion "1.0.2"
 #define MyAppReleaseTitle "facebook-auto"
 #define MyAppPublisher "Auto Poster"
 #define MyAppExeName "FbAutoPoster.exe"
@@ -36,7 +36,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "Create a &desktop shortcut (Tao bieu tuong ngoai Desktop)"; GroupDescription: "Additional shortcuts:"; Flags: checkedonce
 
 [Files]
-Source: "{#PublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "data\*,fb_profile\*,*.pdb"
+Source: "{#PublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "data\*,fb_profile\*,yt_profile\*,*.pdb"
 
 [Icons]
 Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"

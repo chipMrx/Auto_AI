@@ -6,7 +6,8 @@
     <Grid Margin="8">
         <Grid.RowDefinitions>
             <RowDefinition Height="*"/>
-            <RowDefinition Height="80"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="76"/>
         </Grid.RowDefinitions>
 
         <!-- KHU VỰC CHÍNH: 2 CỘT -->
@@ -110,16 +111,65 @@
 
                             <TextBlock Text="Bộ tổng hợp giọng đọc:" FontWeight="SemiBold" FontSize="11.5" Foreground="#374151" Margin="0,0,0,3"/>
                             <ComboBox x:Name="CboEngine" Height="26" VerticalContentAlignment="Center" FontSize="11.5"
-                                      SelectedIndex="0" SelectionChanged="CboEngine_SelectionChanged" Margin="0,0,0,8">
-                                <ComboBoxItem Content="Online — Tiếng Việt &amp; Đa ngôn ngữ (MP3)" Tag="online"/>
+                                      SelectedIndex="0" SelectionChanged="CboEngine_SelectionChanged" Margin="0,0,0,7">
+                                <ComboBoxItem Content="Gemini AI TTS — Trẻ trung, chỉnh chu (WAV, API Key)" Tag="gemini"/>
+                                <ComboBoxItem Content="AI Offline — Piper Tiếng Việt (WAV, siêu nhanh)" Tag="piper"/>
+                                <ComboBoxItem Content="FPT.AI — Giọng 3 miền Bắc/Trung/Nam (API Key)" Tag="fpt"/>
+                                <ComboBoxItem Content="Edge Neural AI — Online (MP3, miễn phí)" Tag="edge"/>
+                                <ComboBoxItem Content="Google Translate Online (MP3, dự phòng)" Tag="online"/>
                                 <ComboBoxItem Content="Offline — Windows SAPI (WAV)" Tag="sapi"/>
                             </ComboBox>
 
                             <TextBlock Text="Ngôn ngữ / Giọng đọc:" FontWeight="SemiBold" FontSize="11.5" Foreground="#374151" Margin="0,0,0,3"/>
                             <ComboBox x:Name="CboVoice" DisplayMemberPath="DisplayName" Height="26" VerticalContentAlignment="Center"
-                                      FontSize="11.5" Margin="0,0,0,8"/>
+                                      FontSize="11.5" SelectionChanged="CboVoice_SelectionChanged" Margin="0,0,0,7"/>
 
-                            <Border Background="#F9FAFB" BorderBrush="#E5E7EB" BorderThickness="1" CornerRadius="6" Padding="8" Margin="0,0,0,8">
+                            <!-- Cấu hình riêng cho Gemini AI TTS -->
+                            <Border x:Name="PnlGeminiConfig" Visibility="Collapsed" Background="#EEF2FF" BorderBrush="#C7D2FE" BorderThickness="1" CornerRadius="6" Padding="7" Margin="0,0,0,7">
+                                <StackPanel>
+                                    <DockPanel Margin="0,0,0,3">
+                                        <Button DockPanel.Dock="Right" Content="Lấy Key" Click="BtnOpenGeminiKeyPage_Click"
+                                                Padding="6,1" FontSize="10.5" Foreground="#3730A3" Background="White" BorderBrush="#A5B4FC"
+                                                ToolTip="Mở Google AI Studio để tạo Gemini API Key miễn phí"/>
+                                        <TextBlock Text="Gemini API Key (Google AI Studio):" FontSize="11" FontWeight="SemiBold" Foreground="#3730A3" VerticalAlignment="Center"/>
+                                    </DockPanel>
+                                    <TextBox x:Name="TxtGeminiApiKey" Height="24" VerticalContentAlignment="Center" FontSize="11" Padding="4,1" Margin="0,0,0,5"
+                                             ToolTip="Dán Gemini API Key từ aistudio.google.com/apikey"/>
+
+                                    <TextBlock Text="Model Gemini TTS:" FontSize="10.8" FontWeight="SemiBold" Foreground="#3730A3" Margin="0,0,0,2"/>
+                                    <ComboBox x:Name="CboGeminiModel" Height="24" VerticalContentAlignment="Center" FontSize="11" SelectedIndex="0" Margin="0,0,0,5">
+                                        <ComboBoxItem Content="gemini-3.8-flash-tts (Studio — hay nhất)" Tag="gemini-3.8-flash-tts"/>
+                                        <ComboBoxItem Content="gemini-3.8-flash-lite-tts (Nhanh — tiết kiệm)" Tag="gemini-3.8-flash-lite-tts"/>
+                                    </ComboBox>
+
+                                    <TextBlock Text="Phong cách đọc (tùy chỉnh tự do):" FontSize="10.8" FontWeight="SemiBold" Foreground="#3730A3" Margin="0,0,0,2"/>
+                                    <TextBox x:Name="TxtGeminiStyle" Height="38" TextWrapping="Wrap" AcceptsReturn="False" FontSize="11" Padding="4,2"
+                                             ToolTip="Ví dụ: giọng nữ trẻ trung, năng động kiểu review sản phẩm, phát âm tiếng Việt chuẩn và rõ ràng"/>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Trạng thái gói giọng Offline AI (Piper) -->
+                            <Border x:Name="PnlPiperStatus" Visibility="Collapsed" Background="#ECFDF5" BorderBrush="#A7F3D0" BorderThickness="1" CornerRadius="6" Padding="7" Margin="0,0,0,7">
+                                <DockPanel>
+                                    <Button x:Name="BtnDownloadPiper" DockPanel.Dock="Right" Content="⬇ Tải gói"
+                                            Click="BtnDownloadPiper_Click" Padding="7,2" FontSize="11" FontWeight="SemiBold"
+                                            Background="#059669" BorderBrush="#059669" Foreground="White" Margin="6,0,0,0" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="TxtPiperStatus" Text="Đang kiểm tra gói giọng Offline..."
+                                               FontSize="10.8" FontWeight="SemiBold" Foreground="#065F46"
+                                               TextWrapping="Wrap" VerticalAlignment="Center"/>
+                                </DockPanel>
+                            </Border>
+
+                            <!-- Ô nhập API Key riêng cho FPT.AI -->
+                            <Border x:Name="PnlFptApiKey" Visibility="Collapsed" Background="#FFFBEB" BorderBrush="#FDE68A" BorderThickness="1" CornerRadius="6" Padding="7" Margin="0,0,0,7">
+                                <StackPanel>
+                                    <TextBlock Text="FPT.AI API Key (miễn phí tại console.fpt.ai):" FontSize="11" FontWeight="SemiBold" Foreground="#92400E" Margin="0,0,0,3"/>
+                                    <TextBox x:Name="TxtFptApiKey" Height="24" VerticalContentAlignment="Center" FontSize="11" Padding="4,1"
+                                             ToolTip="Dán API Key từ trang console.fpt.ai (dịch vụ Text to Speech v5)"/>
+                                </StackPanel>
+                            </Border>
+
+                            <Border Background="#F9FAFB" BorderBrush="#E5E7EB" BorderThickness="1" CornerRadius="6" Padding="8" Margin="0,0,0,7">
                                 <StackPanel>
                                     <!-- Tốc độ đọc -->
                                     <DockPanel Margin="0,0,0,2">
@@ -128,29 +178,49 @@
                                     </DockPanel>
                                     <Slider x:Name="SldSpeed" Minimum="0.5" Maximum="2.0" Value="1.0"
                                             TickFrequency="0.1" IsSnapToTickEnabled="True"
-                                            ValueChanged="SldSpeed_ValueChanged" Margin="0,0,0,8"/>
+                                            ValueChanged="SldSpeed_ValueChanged" Margin="0,0,0,7"/>
+
+                                    <!-- Cao độ giọng (Pitch) — chỉ áp dụng cho Edge Neural AI -->
+                                    <StackPanel x:Name="PnlPitch" Margin="0,0,0,7">
+                                        <DockPanel Margin="0,0,0,2">
+                                            <TextBlock Text="Cao độ giọng (trầm / cao):" FontSize="11.5" Foreground="#374151"/>
+                                            <TextBlock x:Name="TxtPitchValue" Text="+0 Hz" HorizontalAlignment="Right" FontSize="11.5" FontWeight="Bold" Foreground="#7C3AED"/>
+                                        </DockPanel>
+                                        <Slider x:Name="SldPitch" Minimum="-30" Maximum="30" Value="0"
+                                                TickFrequency="2" IsSnapToTickEnabled="True"
+                                                ValueChanged="SldPitch_ValueChanged"/>
+                                    </StackPanel>
 
                                     <!-- Âm lượng -->
                                     <DockPanel Margin="0,0,0,2">
-                                        <TextBlock Text="Âm lượng:" FontSize="11.5" Foreground="#374151"/>
+                                        <TextBlock Text="Âm lượng nghe thử:" FontSize="11.5" Foreground="#374151"/>
                                         <TextBlock x:Name="TxtVolumeValue" Text="100%" HorizontalAlignment="Right" FontSize="11.5" FontWeight="Bold" Foreground="#2563EB"/>
                                     </DockPanel>
                                     <Slider x:Name="SldVolume" Minimum="0" Maximum="100" Value="100"
                                             TickFrequency="5" IsSnapToTickEnabled="True"
-                                            ValueChanged="SldVolume_ValueChanged" Margin="0,0,0,8"/>
+                                            ValueChanged="SldVolume_ValueChanged" Margin="0,0,0,7"/>
 
                                     <!-- Thư mục lưu mặc định -->
                                     <TextBlock Text="Thư mục lưu file âm thanh:" FontSize="11.5" Foreground="#374151" Margin="0,0,0,3"/>
-                                    <DockPanel>
+                                    <DockPanel Margin="0,0,0,7">
                                         <Button DockPanel.Dock="Right" Content="..." Width="28" Height="25" Padding="0" Margin="4,0,0,0"
                                                 Click="BtnPickOutputFolder_Click" ToolTip="Chọn thư mục lưu file âm thanh"/>
                                         <TextBox x:Name="TxtOutputFolder" Height="25" VerticalContentAlignment="Center" FontSize="11" IsReadOnly="True"/>
                                     </DockPanel>
+
+                                    <!-- Chế độ tách câu ra nhiều file -->
+                                    <CheckBox x:Name="ChkSplitBySentence" Checked="SplitOption_Changed" Unchecked="SplitOption_Changed" Margin="0,0,0,3">
+                                        <TextBlock Text="Tách nhiều file theo câu (dấu . ! ? xuống dòng)" FontSize="11" FontWeight="SemiBold" Foreground="#1F2937" TextWrapping="Wrap"/>
+                                    </CheckBox>
+                                    <CheckBox x:Name="ChkSplitByComma" Visibility="Collapsed" Margin="18,0,0,0" Checked="SplitOption_Changed" Unchecked="SplitOption_Changed">
+                                        <TextBlock Text="Tách thêm theo dấu phẩy (,) và chấm phẩy (;)" FontSize="10.8" Foreground="#4B5563" TextWrapping="Wrap"/>
+                                    </CheckBox>
                                 </StackPanel>
                             </Border>
 
-                            <Border Background="#F0FDFA" BorderBrush="#99F6E4" BorderThickness="1" CornerRadius="6" Padding="8">
-                                <TextBlock Text="Mẹo: Chế độ Online tự tách văn bản dài theo dấu câu thành từng đoạn mượt mà và ghép thành 1 file MP3 hoàn chỉnh (không cần API key)."
+                            <Border Background="#F0FDFA" BorderBrush="#99F6E4" BorderThickness="1" CornerRadius="6" Padding="7">
+                                <TextBlock x:Name="TxtEngineTip"
+                                           Text="Khuyên dùng Edge Neural AI: Có giọng Hoài My (Nữ) &amp; Nam Minh (Nam) tự nhiên, không bị ngọng, chỉnh được tốc độ và độ trầm/cao thẳng vào file MP3."
                                            TextWrapping="Wrap" FontSize="10.5" Foreground="#115E59" LineHeight="15"/>
                             </Border>
                         </StackPanel>
@@ -159,8 +229,22 @@
             </Border>
         </Grid>
 
+        <!-- THANH TRẠNG THÁI & ĐẾM NGƯỢC LÀM LẠI (TEXT CỤ THỂ) -->
+        <Border x:Name="PnlSynthStatus" Grid.Row="1" Visibility="Collapsed"
+                Background="#EFF6FF" BorderBrush="#BFDBFE" BorderThickness="1" CornerRadius="6"
+                Padding="8,5" Margin="0,6,0,0">
+            <DockPanel>
+                <TextBlock x:Name="TxtSynthCountdown" DockPanel.Dock="Right" Text=""
+                           FontFamily="Consolas" FontSize="11.5" FontWeight="Bold" Foreground="#B45309"
+                           VerticalAlignment="Center" Margin="10,0,0,0"/>
+                <TextBlock x:Name="TxtSynthStatus" Text="Đang tổng hợp giọng nói..."
+                           FontSize="11.5" FontWeight="SemiBold" Foreground="#1D4ED8"
+                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+            </DockPanel>
+        </Border>
+
         <!-- NHẬT KÝ HOẠT ĐỘNG -->
-        <Border Grid.Row="1" Background="White" BorderBrush="#E5E7EB" BorderThickness="1" CornerRadius="8" Padding="6" Margin="0,8,0,0">
+        <Border Grid.Row="2" Background="White" BorderBrush="#E5E7EB" BorderThickness="1" CornerRadius="8" Padding="6" Margin="0,6,0,0">
             <DockPanel>
                 <DockPanel DockPanel.Dock="Top" Margin="0,0,0,3">
                     <TextBlock Text="NHẬT KÝ TEXT TO SPEECH" FontWeight="Bold" FontSize="11" Foreground="#374151" VerticalAlignment="Center"/>

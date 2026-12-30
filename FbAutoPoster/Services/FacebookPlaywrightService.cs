@@ -681,6 +681,7 @@ namespace FbAutoPoster.Services
 
         /// <summary>
         /// Chạy tuần tự đăng bài lên danh sách nhóm đã chọn với khoảng nghỉ ngẫu nhiên.
+        /// Giữ nguyên danh sách và thứ tự nhóm ban đầu; hỗ trợ nhận snapshot nội dung mới cho lượt tiếp theo qua payloadProvider.
         /// </summary>
         public async Task PostToGroupsAsync(
             PostingIdentity identity,
@@ -693,12 +694,23 @@ namespace FbAutoPoster.Services
             bool dryRun,
             Action<string> log,
             CancellationToken ct,
-            TaskExecutionController? controller = null)
+            TaskExecutionController? controller = null,
+            Func<AutoPostRunPayload>? payloadProvider = null)
         {
-            var validImages = orderedImagePaths.Where(File.Exists).ToList();
-            if (validImages.Count != orderedImagePaths.Count)
+            var initialPayload = new AutoPostRunPayload
             {
-                log($"Cảnh báo: Bỏ qua {orderedImagePaths.Count - validImages.Count} ảnh không còn tồn tại trên đĩa.");
+                Revision = 1,
+                Content = content,
+                OrderedImagePaths = orderedImagePaths.ToList(),
+                MinDelaySeconds = minDelaySeconds,
+                MaxDelaySeconds = maxDelaySeconds,
+                DryRun = dryRun
+            };
+
+            var initialValidImages = orderedImagePaths.Where(File.Exists).ToList();
+            if (initialValidImages.Count != orderedImagePaths.Count)
+            {
+                log($"Cảnh báo: Bỏ qua {orderedImagePaths.Count - initialValidImages.Count} ảnh không còn tồn tại trên đĩa.");
             }
 
             controller?.ReportProgress(0, targetGroups.Count, "Đang mở trình duyệt Facebook...", isIndeterminate: true);
@@ -719,10 +731,31 @@ namespace FbAutoPoster.Services
             controller?.ReportProgress(0, targetGroups.Count, $"Đang kiểm tra tư cách: {identity.DisplayName}...", isIndeterminate: true);
             await TrySwitchIdentityAsync(page, identity, log, ct);
 
+            int lastAppliedRevision = initialPayload.Revision;
+            bool lastTurnDryRun = dryRun;
+
             for (int i = 0; i < targetGroups.Count; i++)
             {
                 ct.ThrowIfCancellationRequested();
                 await WaitIfPausedAsync(controller, null, log, ct);
+
+                // Lấy snapshot dữ liệu đã chốt cho lượt này (lượt đang chạy sẽ giữ nguyên turnPayload đến hết lượt)
+                var turnPayload = payloadProvider?.Invoke() ?? initialPayload;
+                var turnImages = turnPayload.OrderedImagePaths.Where(File.Exists).ToList();
+                lastTurnDryRun = turnPayload.DryRun;
+
+                if (turnPayload.Revision != lastAppliedRevision)
+                {
+                    lastAppliedRevision = turnPayload.Revision;
+                    int missingCount = turnPayload.OrderedImagePaths.Count - turnImages.Count;
+                    if (missingCount > 0)
+                    {
+                        log($"Cảnh báo: Bỏ qua {missingCount} ảnh không còn tồn tại trên đĩa trong bản cập nhật mới.");
+                    }
+                    log($"🔄 Áp dụng nội dung mới (bản #{turnPayload.Revision}) từ lượt [{i + 1}/{targetGroups.Count}]: " +
+                        $"{turnPayload.Content.Length} ký tự, {turnImages.Count} ảnh, nghỉ {turnPayload.MinDelaySeconds}–{turnPayload.MaxDelaySeconds}s, " +
+                        $"{(turnPayload.DryRun ? "Chạy thử (Dry Run)" : "Đăng thật")}.");
+                }
 
                 var group = targetGroups[i];
                 group.LastPostStatus = "Đang xử lý...";
@@ -731,8 +764,8 @@ namespace FbAutoPoster.Services
 
                 try
                 {
-                    await PostSingleGroupAsync(page, group, content, validImages, dryRun, log, ct);
-                    group.LastPostStatus = dryRun ? "Đã điền thử (Dry Run)" : "Đã đăng";
+                    await PostSingleGroupAsync(page, group, turnPayload.Content, turnImages, turnPayload.DryRun, log, ct);
+                    group.LastPostStatus = turnPayload.DryRun ? "Đã điền thử (Dry Run)" : "Đã đăng";
                     log($"[{i + 1}/{targetGroups.Count}] Thành công: {group.GroupName}");
                     controller?.ReportProgress(i + 1, targetGroups.Count, $"[{i + 1}/{targetGroups.Count}] Hoàn thành: {group.GroupName}");
                 }
@@ -748,11 +781,11 @@ namespace FbAutoPoster.Services
                     controller?.ReportProgress(i + 1, targetGroups.Count, $"[{i + 1}/{targetGroups.Count}] Lỗi tại: {group.GroupName}");
                 }
 
-                // Nghỉ ngẫu nhiên trước khi qua nhóm tiếp theo
+                // Nghỉ ngẫu nhiên trước khi qua nhóm tiếp theo (dùng cấu hình delay của lượt hiện tại)
                 if (i < targetGroups.Count - 1)
                 {
-                    int minSec = Math.Max(5, minDelaySeconds);
-                    int maxSec = Math.Max(minSec, maxDelaySeconds);
+                    int minSec = Math.Max(5, turnPayload.MinDelaySeconds);
+                    int maxSec = Math.Max(minSec, turnPayload.MaxDelaySeconds);
                     int waitSeconds = Random.Shared.Next(minSec, maxSec + 1);
                     log($"Đang nghỉ an toàn {waitSeconds} giây trước khi đăng nhóm tiếp theo...");
 
@@ -766,9 +799,214 @@ namespace FbAutoPoster.Services
                 }
             }
 
-            if (dryRun)
+            if (lastTurnDryRun)
             {
                 controller?.ReportProgress(targetGroups.Count, targetGroups.Count, "Dry Run hoàn tất — giữ trình duyệt 10s để kiểm tra...");
+                log("Chế độ chạy thử (Dry Run) đã hoàn tất. Giữ cửa sổ mở 10 giây để bạn kiểm tra...");
+                await Task.Delay(10000, ct);
+            }
+        }
+
+        /// <summary>
+        /// Đăng tuần tự nhiều mẫu bài đăng (từng bài 1), mỗi bài đăng lên đúng danh sách nhóm & tư cách đăng đã chọn cho bài đó.
+        /// Nếu autoRepeat = true sẽ tự động lặp lại từ bài đầu tiên sau khoảng nghỉ giữa các vòng cho đến khi người dùng bấm Dừng.
+        /// </summary>
+        public async Task PostTemplatesSequentiallyAsync(
+            IReadOnlyList<AutoPostBatchEntry> initialEntries,
+            string browserChannel,
+            bool autoRepeat,
+            int repeatIntervalMinutes,
+            Action<string> log,
+            CancellationToken ct,
+            TaskExecutionController? controller = null,
+            Func<string, AutoPostRunPayload?>? updatedPayloadResolver = null,
+            Func<IReadOnlyList<AutoPostBatchEntry>>? nextCycleEntriesResolver = null)
+        {
+            if (initialEntries == null || initialEntries.Count == 0)
+                throw new InvalidOperationException("Không có bài đăng hợp lệ nào trong danh sách để chạy.");
+
+            int initialTotalPosts = initialEntries.Sum(e => e.TargetGroups.Count);
+            controller?.ReportProgress(0, Math.Max(1, initialTotalPosts), "Đang mở trình duyệt Facebook...", isIndeterminate: true);
+
+            using var playwright = await Playwright.CreateAsync();
+            await using var context = await LaunchPersistentBrowserAsync(playwright, browserChannel, headless: false, log);
+            var page = context.Pages.Count > 0 ? context.Pages[0] : await context.NewPageAsync();
+
+            log("Đang mở Facebook và kiểm tra phiên đăng nhập...");
+            await page.GotoAsync("https://www.facebook.com/", new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 60000 });
+            await Task.Delay(2500, ct);
+
+            if (page.Url.Contains("login", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException("Chưa đăng nhập Facebook. Hãy bấm 'Đăng nhập FB' trước.");
+            }
+
+            int cycle = 0;
+            string? activeIdentityId = null;
+            bool lastTurnDryRun = initialEntries[0].Payload.DryRun;
+            var appliedRevisionByTemplate = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+            var cycleEntries = initialEntries;
+
+            while (!ct.IsCancellationRequested)
+            {
+                cycle++;
+                if (cycle > 1 && nextCycleEntriesResolver != null)
+                {
+                    var refreshed = nextCycleEntriesResolver();
+                    if (refreshed != null && refreshed.Count > 0)
+                    {
+                        cycleEntries = refreshed;
+                    }
+                }
+
+                int totalPostsInCycle = cycleEntries.Sum(e => e.TargetGroups.Count);
+                if (totalPostsInCycle == 0)
+                {
+                    log("⚠ Không còn nhóm hợp lệ nào trong vòng hiện tại. Dừng chiến dịch.");
+                    break;
+                }
+
+                string cyclePrefix = autoRepeat ? $"Vòng #{cycle} | " : string.Empty;
+                log($"=== {cyclePrefix}BẮT ĐẦU CHUỖI {cycleEntries.Count} BÀI ĐĂNG ({totalPostsInCycle} lượt nhóm) ===");
+
+                int completedInCycle = 0;
+
+                for (int entryIdx = 0; entryIdx < cycleEntries.Count; entryIdx++)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    await WaitIfPausedAsync(controller, null, log, ct);
+
+                    var entry = cycleEntries[entryIdx];
+                    if (entry.TargetGroups.Count == 0)
+                    {
+                        log($"[{cyclePrefix}Bài {entryIdx + 1}/{cycleEntries.Count}] Bỏ qua '{entry.TemplateName}' vì chưa chọn nhóm nào.");
+                        continue;
+                    }
+
+                    log($"--- [{cyclePrefix}Bài {entryIdx + 1}/{cycleEntries.Count}] '{entry.TemplateName}' | Tư cách: {entry.Identity.DisplayName} | {entry.TargetGroups.Count} nhóm ---");
+
+                    // Chỉ chuyển tư cách khi bài hiện tại dùng tư cách khác bài trước đó
+                    if (!string.Equals(activeIdentityId, entry.Identity.Id, StringComparison.OrdinalIgnoreCase))
+                    {
+                        controller?.ReportProgress(
+                            completedInCycle,
+                            totalPostsInCycle,
+                            $"{cyclePrefix}Đang chuyển tư cách: {entry.Identity.DisplayName}...",
+                            isIndeterminate: true);
+                        await TrySwitchIdentityAsync(page, entry.Identity, log, ct);
+                        activeIdentityId = entry.Identity.Id;
+                    }
+
+                    for (int gIdx = 0; gIdx < entry.TargetGroups.Count; gIdx++)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        await WaitIfPausedAsync(controller, null, log, ct);
+
+                        var turnPayload = updatedPayloadResolver?.Invoke(entry.TemplateId) ?? entry.Payload;
+                        var turnImages = turnPayload.OrderedImagePaths.Where(File.Exists).ToList();
+                        lastTurnDryRun = turnPayload.DryRun;
+
+                        if (appliedRevisionByTemplate.TryGetValue(entry.TemplateId, out int prevRev))
+                        {
+                            if (turnPayload.Revision != prevRev)
+                            {
+                                appliedRevisionByTemplate[entry.TemplateId] = turnPayload.Revision;
+                                log($"🔄 Áp dụng nội dung mới (bản #{turnPayload.Revision}) cho bài '{entry.TemplateName}' từ nhóm [{gIdx + 1}/{entry.TargetGroups.Count}]: " +
+                                    $"{turnPayload.Content.Length} ký tự, {turnImages.Count} ảnh, nghỉ {turnPayload.MinDelaySeconds}–{turnPayload.MaxDelaySeconds}s, " +
+                                    $"{(turnPayload.DryRun ? "Dry Run" : "Đăng thật")}.");
+                            }
+                        }
+                        else
+                        {
+                            appliedRevisionByTemplate[entry.TemplateId] = turnPayload.Revision;
+                            int missing = turnPayload.OrderedImagePaths.Count - turnImages.Count;
+                            if (missing > 0)
+                            {
+                                log($"Cảnh báo ({entry.TemplateName}): Bỏ qua {missing} ảnh không còn tồn tại trên đĩa.");
+                            }
+                        }
+
+                        var group = entry.TargetGroups[gIdx];
+                        group.LastPostStatus = autoRepeat ? $"[V{cycle}] Đang xử lý..." : "Đang xử lý...";
+                        string stepLabel = $"{cyclePrefix}Bài {entryIdx + 1}/{cycleEntries.Count} ({entry.TemplateName}) • Nhóm {gIdx + 1}/{entry.TargetGroups.Count}";
+                        controller?.ReportProgress(completedInCycle, totalPostsInCycle, $"[{stepLabel}] Đang đăng: {group.GroupName}");
+                        log($"[{stepLabel}] Đang vào nhóm: {group.GroupName}");
+
+                        try
+                        {
+                            await PostSingleGroupAsync(page, group, turnPayload.Content, turnImages, turnPayload.DryRun, log, ct);
+                            group.LastPostStatus = turnPayload.DryRun
+                                ? (autoRepeat ? $"[V{cycle}] Đã điền thử" : "Đã điền thử (Dry Run)")
+                                : (autoRepeat ? $"[V{cycle}] Đã đăng" : "Đã đăng");
+                            log($"[{stepLabel}] Thành công: {group.GroupName}");
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            group.LastPostStatus = "Đã hủy";
+                            throw;
+                        }
+                        catch (Exception ex)
+                        {
+                            group.LastPostStatus = autoRepeat ? $"[V{cycle}] Lỗi" : "Lỗi";
+                            log($"[{stepLabel}] LỖI tại nhóm '{group.GroupName}': {ex.Message}");
+                        }
+
+                        completedInCycle++;
+                        controller?.ReportProgress(completedInCycle, totalPostsInCycle, $"[{stepLabel}] Xong: {group.GroupName}");
+
+                        bool hasMorePostsInCycle = completedInCycle < totalPostsInCycle;
+                        if (hasMorePostsInCycle)
+                        {
+                            int minSec = Math.Max(5, turnPayload.MinDelaySeconds);
+                            int maxSec = Math.Max(minSec, turnPayload.MaxDelaySeconds);
+                            int waitSeconds = Random.Shared.Next(minSec, maxSec + 1);
+                            log($"Đang nghỉ an toàn {waitSeconds} giây trước lượt tiếp theo...");
+
+                            for (int s = waitSeconds; s > 0; s--)
+                            {
+                                ct.ThrowIfCancellationRequested();
+                                await WaitIfPausedAsync(controller, null, log, ct);
+                                controller?.ReportProgress(
+                                    completedInCycle,
+                                    totalPostsInCycle,
+                                    $"{cyclePrefix}Nghỉ {s}s trước lượt {completedInCycle + 1}/{totalPostsInCycle}...");
+                                await Task.Delay(1000, ct);
+                            }
+                        }
+                    }
+                }
+
+                log($"=== {cyclePrefix}HOÀN TẤT {cycleEntries.Count} BÀI ĐĂNG ({completedInCycle}/{totalPostsInCycle} lượt nhóm) ===");
+
+                if (!autoRepeat)
+                {
+                    break;
+                }
+
+                // Nghỉ giữa 2 vòng lặp trước khi quay lại bài đầu tiên
+                int cycleWaitSec = repeatIntervalMinutes > 0
+                    ? repeatIntervalMinutes * 60
+                    : Math.Max(10, cycleEntries[0].Payload.MinDelaySeconds);
+
+                log($"🔁 Tự động lặp lại: Đang nghỉ {(repeatIntervalMinutes > 0 ? $"{repeatIntervalMinutes} phút" : $"{cycleWaitSec} giây")} trước khi bắt đầu Vòng #{cycle + 1}...");
+
+                for (int s = cycleWaitSec; s > 0; s--)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    await WaitIfPausedAsync(controller, null, log, ct);
+                    string remainText = s >= 60 ? $"{s / 60}p {s % 60:D2}s" : $"{s}s";
+                    controller?.ReportProgress(
+                        totalPostsInCycle,
+                        totalPostsInCycle,
+                        $"Xong Vòng #{cycle} — Chờ {remainText} để lặp lại Vòng #{cycle + 1}...");
+                    await Task.Delay(1000, ct);
+                }
+            }
+
+            if (!autoRepeat && lastTurnDryRun)
+            {
+                controller?.ReportProgress(initialTotalPosts, initialTotalPosts, "Dry Run hoàn tất — giữ trình duyệt 10s để kiểm tra...");
                 log("Chế độ chạy thử (Dry Run) đã hoàn tất. Giữ cửa sổ mở 10 giây để bạn kiểm tra...");
                 await Task.Delay(10000, ct);
             }
