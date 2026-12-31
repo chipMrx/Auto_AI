@@ -1,0 +1,491 @@
+<UserControl x:Class="FbAutoPoster.Views.ShopeeLiveCoinView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:FbAutoPoster.Controls"
+             Background="#F3F4F6">
+
+    <Grid Margin="8">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- THANH KẾT NỐI THIẾT BỊ ANDROID (ADB WI-FI / USB) -->
+        <Border Grid.Row="0" Background="White" BorderBrush="#E5E7EB" BorderThickness="1" CornerRadius="8" Padding="8,6" Margin="0,0,0,8">
+            <DockPanel VerticalAlignment="Center">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Border x:Name="BadgeBatteryHealth" Background="#F3F4F6" BorderBrush="#E5E7EB" BorderThickness="1"
+                            CornerRadius="9" Padding="7,3" Margin="4,0,0,0" VerticalAlignment="Center" Visibility="Collapsed"
+                            ToolTip="Tình trạng pin &amp; nhiệt độ thực tế của thiết bị Android">
+                        <TextBlock x:Name="TxtBatteryHealth" Text="🔋 — • 🌡️ —" FontSize="11" FontWeight="SemiBold"
+                                   Foreground="#374151"/>
+                    </Border>
+
+                    <Border x:Name="BadgeDeviceStatus" Background="#F3F4F6" BorderBrush="#E5E7EB" BorderThickness="1"
+                            CornerRadius="9" Padding="8,3" Margin="6,0,0,0" VerticalAlignment="Center">
+                        <TextBlock x:Name="TxtDeviceStatus" Text="○ Chưa kết nối thiết bị" FontSize="11" FontWeight="SemiBold"
+                                   Foreground="#6B7280" MaxWidth="200" TextTrimming="CharacterEllipsis"/>
+                    </Border>
+                </StackPanel>
+
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="📱 Thiết bị ADB:" FontWeight="Bold" FontSize="11.5" Foreground="#111827"
+                               VerticalAlignment="Center" Margin="0,0,6,0"/>
+                    <ComboBox x:Name="CboDeviceAddress" Width="195" IsEditable="True" FontSize="11.5" FontFamily="Consolas"
+                              VerticalContentAlignment="Center" Padding="5,3" Margin="0,0,6,0"
+                              TextSearch.TextPath="Serial"
+                              SelectionChanged="CboDeviceAddress_SelectionChanged"
+                              ToolTip="Chọn thiết bị từ danh sách (bấm Quét ADB) hoặc nhập trực tiếp deviceID USB / IP[:port]">
+                        <ComboBox.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel Margin="0,1">
+                                    <TextBlock Text="{Binding Serial}" FontFamily="Consolas" FontSize="11.5" FontWeight="SemiBold" Foreground="#111827"/>
+                                    <TextBlock Text="{Binding DropdownSubtitle}" FontFamily="Segoe UI" FontSize="10" Foreground="#6B7280"/>
+                                </StackPanel>
+                            </DataTemplate>
+                        </ComboBox.ItemTemplate>
+                    </ComboBox>
+                    <Button x:Name="BtnConnect" Content="Kết nối" Click="BtnConnect_Click"
+                            Padding="9,3" FontSize="11.5" FontWeight="SemiBold" Margin="0,0,5,0"
+                            Background="#FFF7ED" BorderBrush="#FDBA74" Foreground="#C2410C"/>
+                    <Button x:Name="BtnScanDevices" Content="Quét ADB" Click="BtnScanDevices_Click"
+                            Padding="8,3" FontSize="11.5" Margin="0,0,5,0"
+                            ToolTip="Liệt kê các thiết bị Android đang kết nối ADB"/>
+                    <Button x:Name="BtnOpenShopeeLive" Content="Mở Shopee Live" Click="BtnOpenShopeeLive_Click"
+                            Padding="8,3" FontSize="11.5" FontWeight="SemiBold" Margin="0,0,5,0"
+                            Background="#FEF2F2" BorderBrush="#FECACA" Foreground="#DC2626"/>
+                    <Button x:Name="BtnPickAdb" Content="ADB..." Click="BtnPickAdb_Click"
+                            Padding="7,3" FontSize="11" ToolTip="Chọn đường dẫn adb.exe nếu không nằm trong PATH"/>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- KHU VỰC CHÍNH: CỘT TRÁI (CẤU HÌNH + THỐNG KÊ + NHẬT KÝ) | CỘT PHẢI (MÀN HÌNH ĐIỆN THOẠI) -->
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="265"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- CỘT TRÁI -->
+            <Grid Grid.Column="0" Margin="0,0,8,0">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+
+                <!-- THẺ 1: THỐNG KÊ PHIÊN HIỆN TẠI -->
+                <Border Grid.Row="0" Background="White" BorderBrush="#E5E7EB" BorderThickness="1" CornerRadius="8" Padding="8,6" Margin="0,0,0,6">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="1.5*"/>
+                        </Grid.ColumnDefinitions>
+
+                        <Border Grid.Column="0" Background="#FFFBEB" BorderBrush="#FDE68A" BorderThickness="1" CornerRadius="6" Padding="7,4" Margin="0,0,5,0">
+                            <StackPanel>
+                                <TextBlock Text="TỔNG XU ĐÃ NHẬN" FontSize="9.5" FontWeight="Bold" Foreground="#B45309"/>
+                                <TextBlock x:Name="TxtStatTotalCoins" Text="0 Xu" FontSize="15" FontWeight="Bold" Foreground="#D97706"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Grid.Column="1" Background="#ECFDF5" BorderBrush="#A7F3D0" BorderThickness="1" CornerRadius="6" Padding="7,4" Margin="0,0,5,0">
+                            <StackPanel>
+                                <TextBlock Text="SỐ LẦN NHẬN" FontSize="9.5" FontWeight="Bold" Foreground="#047857"/>
+                                <TextBlock x:Name="TxtStatClaims" Text="0 (0 hộp cam)" FontSize="12.5" FontWeight="Bold" Foreground="#065F46" Margin="0,2,0,0"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Grid.Column="2" Background="#EFF6FF" BorderBrush="#BFDBFE" BorderThickness="1" CornerRadius="6" Padding="7,4" Margin="0,0,5,0">
+                            <StackPanel>
+                                <TextBlock x:Name="TxtStatRoomsLabel" Text="PHÒNG ĐÃ GHÉ" FontSize="9.5" FontWeight="Bold" Foreground="#1D4ED8"/>
+                                <TextBlock x:Name="TxtStatRooms" Text="0 phòng" FontSize="13" FontWeight="Bold" Foreground="#1E40AF" Margin="0,2,0,0"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Grid.Column="3" Background="#F9FAFB" BorderBrush="#E5E7EB" BorderThickness="1" CornerRadius="6" Padding="7,4">
+                            <StackPanel>
+                                <TextBlock x:Name="TxtStatCurrentLabel" Text="PHÒNG ĐANG XEM / MỨC XU" FontSize="9.5" FontWeight="Bold" Foreground="#4B5563"/>
+                                <TextBlock x:Name="TxtStatCurrentRoom" Text="Chưa bắt đầu" FontSize="11.5" FontWeight="SemiBold" Foreground="#111827"
+                                           TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+                </Border>
+
+                <!-- THẺ 2: CẤU HÌNH & NÚT ĐIỀU KHIỂN -->
+                <Border Grid.Row="1" Background="White" BorderBrush="#E5E7EB" BorderThickness="1" CornerRadius="8" Padding="9,7" Margin="0,0,0,6">
+                    <StackPanel>
+                        <DockPanel Margin="0,0,0,6">
+                            <Button x:Name="BtnSaveApplyConfig" DockPanel.Dock="Right" Content="Lưu cấu hình" Click="BtnSaveConfig_Click"
+                                    Padding="8,2" FontSize="11" FontWeight="SemiBold"/>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="1. CHẾ ĐỘ BÀO XU:" FontWeight="Bold" FontSize="11.5" Foreground="#111827" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                <ComboBox x:Name="CboFarmingTarget" Width="255" FontSize="11.5" FontWeight="SemiBold" Padding="6,2"
+                                          SelectionChanged="CboFarmingTarget_SelectionChanged">
+                                    <ComboBoxItem Tag="sequence" Content="🔄 Chuỗi: Drama → Live → Video → Live"/>
+                                    <ComboBoxItem Tag="live" Content="🔴 Shopee Live (Rương Xu)"/>
+                                    <ComboBoxItem Tag="drama" Content="🎬 Shopee Drama (Xem phim)"/>
+                                    <ComboBoxItem Tag="video" Content="🎥 Shopee Video (Lướt video)"/>
+                                </ComboBox>
+                            </StackPanel>
+                        </DockPanel>
+
+                        <!-- CẤU HÌNH RIÊNG: SHOPEE LIVE -->
+                        <Grid x:Name="GridLiveConfig" Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="1.5*"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+
+                            <!-- Hàng 1 -->
+                            <StackPanel Grid.Row="0" Grid.Column="0" Margin="0,0,8,5">
+                                <TextBlock Text="Cách tìm phòng có Xu" FontSize="10.5" Foreground="#4B5563" Margin="0,0,0,2"/>
+                                <ComboBox x:Name="CboDiscoveryMode" FontSize="11.5" Padding="5,3">
+                                    <ComboBoxItem Tag="explore" Content="🎯 Khám phá (ưu tiên nhiều Xu)"/>
+                                    <ComboBoxItem Tag="swipe" Content="⬆ Lướt Live tuần tự"/>
+                                </ComboBox>
+                            </StackPanel>
+
+                            <StackPanel Grid.Row="0" Grid.Column="1" Margin="0,0,8,5">
+                                <TextBlock Text="Xu tối thiểu / phòng" FontSize="10.5" Foreground="#4B5563" Margin="0,0,0,2"/>
+                                <TextBox x:Name="TxtMinCoin" FontSize="11.5" Padding="5,3" Text="100"
+                                         ToolTip="Bỏ qua phòng có mức thưởng dưới số Xu này (0 = nhận tất cả)"/>
+                            </StackPanel>
+
+                            <StackPanel Grid.Row="0" Grid.Column="2" Margin="0,0,8,5">
+                                <TextBlock Text="Nhận tối đa / phòng" FontSize="10.5" Foreground="#4B5563" Margin="0,0,0,2"/>
+                                <TextBox x:Name="TxtMaxClaimsPerRoom" FontSize="11.5" Padding="5,3" Text="2"
+                                         ToolTip="Số lần nhận hộp Xu Streamer tối đa trong 1 phòng (0 = nhận đến hết xu)"/>
+                            </StackPanel>
+
+                            <StackPanel Grid.Row="0" Grid.Column="3" Margin="0,0,0,5">
+                                <TextBlock Text="Chờ tối đa / mốc (p)" FontSize="10.5" Foreground="#4B5563" Margin="0,0,0,2"/>
+                                <TextBox x:Name="TxtMaxWaitMinutes" FontSize="11.5" Padding="5,3" Text="10"
+                                         ToolTip="Nếu mốc xu yêu cầu chờ lâu hơn số phút này (vd 15p) hoặc quá thời gian vẫn chưa nhận được sẽ tự chuyển phòng"/>
+                            </StackPanel>
+
+                            <!-- Hàng 2 -->
+                            <StackPanel Grid.Row="1" Grid.Column="0" Margin="0,0,8,0">
+                                <TextBlock Text="Mục tiêu tổng Xu (0 = vô hạn)" FontSize="10.5" Foreground="#4B5563" Margin="0,0,0,2"/>
+                                <TextBox x:Name="TxtTargetCoins" FontSize="11.5" Padding="5,3" Text="0"/>
+                            </StackPanel>
+
+                            <StackPanel Grid.Row="1" Grid.Column="1" Margin="0,0,8,0">
+                                <TextBlock Text="Tổng thời gian (p, 0 = ∞)" FontSize="10.5" Foreground="#4B5563" Margin="0,0,0,2"/>
+                                <TextBox x:Name="TxtMaxSessionMinutes" FontSize="11.5" Padding="5,3" Text="0"/>
+                            </StackPanel>
+
+                            <StackPanel Grid.Row="1" Grid.Column="2" Margin="0,0,8,0">
+                                <TextBlock Text="Chờ hồi hộp xu (giây)" FontSize="10.5" Foreground="#4B5563" Margin="0,0,0,2"/>
+                                <TextBox x:Name="TxtWaitNextBoxSeconds" FontSize="11.5" Padding="5,3" Text="25"
+                                         ToolTip="Sau khi nhận xu nếu hộp tạm ẩn, ở lại chờ tối đa số giây này xem mốc mới có hiện lại không (0 = không chờ)"/>
+                            </StackPanel>
+
+                            <StackPanel Grid.Row="1" Grid.Column="3" Margin="0,0,0,0">
+                                <TextBlock Text="Tránh shop cũ (phút)" FontSize="10.5" Foreground="#4B5563" Margin="0,0,0,2"/>
+                                <TextBox x:Name="TxtAvoidRevisitMinutes" FontSize="11.5" Padding="5,3" Text="25"/>
+                            </StackPanel>
+                        </Grid>
+
+                        <!-- CẤU HÌNH RIÊNG: SHOPEE DRAMA -->
+                        <Grid x:Name="GridDramaConfig" Margin="0,0,0,6" Visibility="Collapsed">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+
+                            <StackPanel Grid.Row="0" Grid.Column="0" Margin="0,0,8,5">
+                                <TextBlock Text="Lướt tập mỗi (giây, 0 = tự)" FontSize="10.5" Foreground="#4B5563" Margin="0,0,0,2"/>
+                                <TextBox x:Name="TxtDramaSwipeSec" FontSize="11.5" Padding="5,3" Text="75"
+                                         ToolTip="Tự vuốt sang tập kế tiếp mỗi X giây để tránh đứng video (0 = để Shopee tự chuyển tập)"/>
+                            </StackPanel>
+
+                            <StackPanel Grid.Row="0" Grid.Column="1" Margin="0,0,8,5">
+                                <TextBlock Text="Kiểm tra số dư (p, 0=tắt)" FontSize="10.5" Foreground="#4B5563" Margin="0,0,0,2"/>
+                                <TextBox x:Name="TxtDramaCheckRewardMin" FontSize="11.5" Padding="5,3" Text="0"
+                                         ToolTip="Đặt 0 = KHÔNG tự mở bảng PHẦN THƯỞNG định kỳ, chỉ bấm ngay khi phát hiện thật rương 🎁 Bất ngờ. Đặt >0 (vd 10) để định kỳ mở bảng cập nhật số dư Xu"/>
+                            </StackPanel>
+
+                            <StackPanel Grid.Row="0" Grid.Column="2" Margin="0,0,8,5">
+                                <TextBlock Text="Đổi bộ phim sau (tập)" FontSize="10.5" Foreground="#4B5563" Margin="0,0,0,2"/>
+                                <TextBox x:Name="TxtDramaSwitchEpisodes" FontSize="11.5" Padding="5,3" Text="12"
+                                         ToolTip="Xem đủ số tập này sẽ quay ra sảnh Drama chọn bộ phim khác để không bị kẹt ở tập cuối (0 = không đổi)"/>
+                            </StackPanel>
+
+                            <StackPanel Grid.Row="0" Grid.Column="3" Margin="0,0,0,5">
+                                <TextBlock Text="Thời lượng xem (p, 0 = ∞)" FontSize="10.5" Foreground="#4B5563" Margin="0,0,0,2"/>
+                                <TextBox x:Name="TxtDramaSessionMin" FontSize="11.5" Padding="5,3" Text="95"
+                                         ToolTip="Mặc định 95 phút đủ trọn các mốc Xem Drama 1p / 5p / 60p / 90p"/>
+                            </StackPanel>
+
+                            <StackPanel Grid.Row="1" Grid.Column="0" Margin="0,0,8,0">
+                                <TextBlock Text="Đứng hình quá (giây, 0=tắt)" FontSize="10.5" Foreground="#4B5563" Margin="0,0,0,2"/>
+                                <TextBox x:Name="TxtDramaFreezeSec" FontSize="11.5" Padding="5,3" Text="18"
+                                         ToolTip="Nếu video Drama đứng yên liên tục quá số giây này sẽ tự vuốt tập tiếp / đổi bộ phim mới"/>
+                            </StackPanel>
+
+                            <StackPanel Grid.Row="1" Grid.Column="1" Margin="0,0,8,0">
+                                <TextBlock Text="Mục tiêu Xu (0 = ∞)" FontSize="10.5" Foreground="#4B5563" Margin="0,0,0,2"/>
+                                <TextBox x:Name="TxtDramaTargetCoins" FontSize="11.5" Padding="5,3" Text="0"/>
+                            </StackPanel>
+
+                            <StackPanel Grid.Row="1" Grid.Column="2" Grid.ColumnSpan="2" VerticalAlignment="Bottom" Orientation="Horizontal">
+                                <CheckBox x:Name="ChkDramaCheckIn" Content="📅 Điểm danh ngày" IsChecked="True" FontSize="11" Margin="0,0,10,4"/>
+                                <CheckBox x:Name="ChkDramaClaimMilestones" Content="🎁 Nhận rương Drama" IsChecked="True" FontSize="11" Margin="0,0,0,4"/>
+                            </StackPanel>
+                        </Grid>
+
+                        <!-- CẤU HÌNH RIÊNG: SHOPEE VIDEO -->
+                        <Grid x:Name="GridVideoConfig" Margin="0,0,0,6" Visibility="Collapsed">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+
+                            <StackPanel Grid.Row="0" Grid.Column="0" Margin="0,0,8,5">
+                                <TextBlock Text="Lướt video mỗi (giây)" FontSize="10.5" Foreground="#4B5563" Margin="0,0,0,2"/>
+                                <TextBox x:Name="TxtVideoSwipeSec" FontSize="11.5" Padding="5,3" Text="25"
+                                         ToolTip="Tự vuốt sang video tiếp theo mỗi X giây (±3s tự nhiên). Đặt 0 để không tự vuốt"/>
+                            </StackPanel>
+
+                            <StackPanel Grid.Row="0" Grid.Column="1" Margin="0,0,8,5">
+                                <TextBlock Text="Kiểm tra số dư (p, 0=tắt)" FontSize="10.5" Foreground="#4B5563" Margin="0,0,0,2"/>
+                                <TextBox x:Name="TxtVideoCheckRewardMin" FontSize="11.5" Padding="5,3" Text="0"
+                                         ToolTip="Đặt 0 = KHÔNG tự mở bảng PHẦN THƯỞNG định kỳ, chỉ bấm ngay khi phát hiện thật rương 🎁 Bất ngờ. Đặt >0 (vd 10) để định kỳ mở bảng cập nhật số dư Xu"/>
+                            </StackPanel>
+
+                            <StackPanel Grid.Row="0" Grid.Column="2" Margin="0,0,8,5">
+                                <TextBlock Text="Thời lượng xem (p, 0 = ∞)" FontSize="10.5" Foreground="#4B5563" Margin="0,0,0,2"/>
+                                <TextBox x:Name="TxtVideoSessionMin" FontSize="11.5" Padding="5,3" Text="95"
+                                         ToolTip="Mặc định 95 phút đủ trọn mốc Xem Live &amp; Video 90 phút"/>
+                            </StackPanel>
+
+                            <StackPanel Grid.Row="0" Grid.Column="3" Margin="0,0,0,5">
+                                <TextBlock Text="Mục tiêu Xu (0 = ∞)" FontSize="10.5" Foreground="#4B5563" Margin="0,0,0,2"/>
+                                <TextBox x:Name="TxtVideoTargetCoins" FontSize="11.5" Padding="5,3" Text="0"/>
+                            </StackPanel>
+
+                            <StackPanel Grid.Row="1" Grid.Column="0" Margin="0,0,8,0">
+                                <TextBlock Text="Đứng hình quá (giây, 0=tắt)" FontSize="10.5" Foreground="#4B5563" Margin="0,0,0,2"/>
+                                <TextBox x:Name="TxtVideoFreezeSec" FontSize="11.5" Padding="5,3" Text="18"
+                                         ToolTip="Nếu video đứng yên quá số giây này sẽ tự vuốt sang video mới"/>
+                            </StackPanel>
+
+                            <StackPanel Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="3" VerticalAlignment="Bottom" Orientation="Horizontal">
+                                <CheckBox x:Name="ChkVideoCheckIn" Content="📅 Điểm danh ngày" IsChecked="True" FontSize="11" Margin="0,0,12,4"/>
+                                <CheckBox x:Name="ChkVideoClaimMilestones" Content="🎁 Tự nhận Giải thưởng bất ngờ &amp; mốc Video" IsChecked="True" FontSize="11" Margin="0,0,0,4"/>
+                            </StackPanel>
+                        </Grid>
+
+                        <!-- CẤU HÌNH RIÊNG: CHUỖI TỰ ĐỘNG (DRAMA -> LIVE -> VIDEO -> CHECK LIVE -> NGHỈ) -->
+                        <StackPanel x:Name="GridSequenceConfig" Margin="0,0,0,6" Visibility="Collapsed">
+                            <!-- Thanh tiến trình 4 chặng -->
+                            <WrapPanel Margin="0,0,0,6" VerticalAlignment="Center">
+                                <Border x:Name="PillStage1" Background="#F3F4F6" BorderBrush="#D1D5DB" BorderThickness="1" CornerRadius="9" Padding="7,2" Margin="0,0,4,0">
+                                    <TextBlock x:Name="TxtStage1" Text="1. 🎬 Drama" FontSize="10.5" FontWeight="SemiBold" Foreground="#4B5563"/>
+                                </Border>
+                                <TextBlock Text="→" FontSize="11" Foreground="#9CA3AF" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                <Border x:Name="PillStage2" Background="#F3F4F6" BorderBrush="#D1D5DB" BorderThickness="1" CornerRadius="9" Padding="7,2" Margin="0,0,4,0">
+                                    <TextBlock x:Name="TxtStage2" Text="2. 🔴 Live" FontSize="10.5" FontWeight="SemiBold" Foreground="#4B5563"/>
+                                </Border>
+                                <TextBlock Text="→" FontSize="11" Foreground="#9CA3AF" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                <Border x:Name="PillStage3" Background="#F3F4F6" BorderBrush="#D1D5DB" BorderThickness="1" CornerRadius="9" Padding="7,2" Margin="0,0,4,0">
+                                    <TextBlock x:Name="TxtStage3" Text="3. 🎥 Video" FontSize="10.5" FontWeight="SemiBold" Foreground="#4B5563"/>
+                                </Border>
+                                <TextBlock Text="→" FontSize="11" Foreground="#9CA3AF" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                <Border x:Name="PillStage4" Background="#F3F4F6" BorderBrush="#D1D5DB" BorderThickness="1" CornerRadius="9" Padding="7,2" Margin="0,0,4,0">
+                                    <TextBlock x:Name="TxtStage4" Text="4. 🔴 Check Live" FontSize="10.5" FontWeight="SemiBold" Foreground="#4B5563"/>
+                                </Border>
+                                <TextBlock Text="→" FontSize="11" Foreground="#9CA3AF" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                <Border x:Name="PillStage5" Background="#F3F4F6" BorderBrush="#D1D5DB" BorderThickness="1" CornerRadius="9" Padding="7,2">
+                                    <TextBlock x:Name="TxtStage5" Text="😴 Nghỉ" FontSize="10.5" FontWeight="SemiBold" Foreground="#4B5563"/>
+                                </Border>
+                            </WrapPanel>
+
+                            <Grid Margin="0,0,0,4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+
+                                <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                                    <TextBlock Text="Drama tối đa (phút)" FontSize="10.5" Foreground="#4B5563" Margin="0,0,0,2"/>
+                                    <TextBox x:Name="TxtSeqDramaMin" FontSize="11.5" Padding="5,3" Text="95"
+                                             ToolTip="Tự chuyển sang Live sớm hơn nếu xong mốc Drama / hộp thưởng biến mất"/>
+                                </StackPanel>
+
+                                <StackPanel Grid.Column="1" Margin="0,0,8,0">
+                                    <TextBlock Text="Live: đổi sau (phòng trống)" FontSize="10.5" Foreground="#4B5563" Margin="0,0,0,2"/>
+                                    <TextBox x:Name="TxtSeqLiveEmpty" FontSize="11.5" Padding="5,3" Text="10"
+                                             ToolTip="Gặp liên tiếp số phòng không có xu này (hoặc chạm giới hạn Xu ngày) sẽ tự chuyển sang Video"/>
+                                </StackPanel>
+
+                                <StackPanel Grid.Column="2" Margin="0,0,8,0">
+                                    <TextBlock Text="Video tối đa (phút)" FontSize="10.5" Foreground="#4B5563" Margin="0,0,0,2"/>
+                                    <TextBox x:Name="TxtSeqVideoMin" FontSize="11.5" Padding="5,3" Text="95"
+                                             ToolTip="Tự chuyển sang Check Live sớm hơn nếu xong mốc Video / hộp thưởng biến mất"/>
+                                </StackPanel>
+
+                                <StackPanel Grid.Column="3" Margin="0,0,0,0">
+                                    <TextBlock Text="Check Live (phòng trống)" FontSize="10.5" Foreground="#4B5563" Margin="0,0,0,2"/>
+                                    <TextBox x:Name="TxtSeqRecheckEmpty" FontSize="11.5" Padding="5,3" Text="6"
+                                             ToolTip="Quay lại Live sau Video: nếu còn xu sẽ bào tiếp, nếu hết (đủ số phòng trống hoặc giới hạn ngày) sẽ tắt app nghỉ"/>
+                                </StackPanel>
+                            </Grid>
+
+                            <DockPanel Margin="0,2,0,0">
+                                <CheckBox x:Name="ChkSequenceSleepWhenDone" Content="😴 Tắt Shopee &amp; tắt màn hình nghỉ khi bào hết toàn bộ chuỗi"
+                                          IsChecked="True" FontSize="11" FontWeight="SemiBold" Foreground="#0F766E"/>
+                                <TextBlock Text="(Dùng cấu hình chi tiết của từng mục Drama / Live / Video)" FontSize="10" Foreground="#6B7280"
+                                           HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                            </DockPanel>
+                        </StackPanel>
+
+                        <WrapPanel Margin="0,2,0,5">
+                            <CheckBox x:Name="ChkClaimDailyBox" Content="Nhận hộp xem Live (cam)" IsChecked="True" FontSize="11" Margin="0,0,10,2"/>
+                            <CheckBox x:Name="ChkHumanHeart" Content="Thả tim tự nhiên" IsChecked="True" FontSize="11" Margin="0,0,10,2"/>
+                            <CheckBox x:Name="ChkKeepAwake" Content="Giữ sáng màn hình" IsChecked="True" FontSize="11" Margin="0,0,10,2"/>
+                            <CheckBox x:Name="ChkDimScreen" Content="🌙 Giảm sáng tối đa" IsChecked="True" FontSize="11" Margin="0,0,10,2"
+                                      ToolTip="Hạ độ sáng màn hình điện thoại xuống mức tối thiểu (0/255) để giảm nóng máy và tự khôi phục khi dừng"/>
+                            <CheckBox x:Name="ChkAutoPreview" Content="Tự cập nhật màn hình" IsChecked="True" FontSize="11" Margin="0,0,0,2"/>
+                        </WrapPanel>
+
+                        <!-- BẢO VỆ THIẾT BỊ (QUÁ NHIỆT / PIN YẾU) -->
+                        <Border Background="#FEF2F2" BorderBrush="#FECACA" BorderThickness="1" CornerRadius="6" Padding="7,3" Margin="0,0,0,5">
+                            <WrapPanel VerticalAlignment="Center">
+                                <CheckBox x:Name="ChkEnableProtection" Content="🛡️ Bảo vệ thiết bị:" IsChecked="True"
+                                          FontSize="11" FontWeight="Bold" Foreground="#991B1B" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                <TextBlock Text="Nhiệt ≥" FontSize="11" Foreground="#7F1D1D" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                <TextBox x:Name="TxtMaxTempC" Width="40" FontSize="11" Padding="3,1" Text="45" VerticalContentAlignment="Center"
+                                         ToolTip="Nhiệt độ pin tối đa (°C). Đặt 0 để tắt kiểm tra nhiệt độ"/>
+                                <TextBlock Text="°C  |  Pin ≤" FontSize="11" Foreground="#7F1D1D" VerticalAlignment="Center" Margin="3,0,4,0"/>
+                                <TextBox x:Name="TxtMinBattery" Width="36" FontSize="11" Padding="3,1" Text="15" VerticalContentAlignment="Center"
+                                         ToolTip="Ngưỡng pin tối thiểu (%). Đặt 0 để tắt kiểm tra pin yếu"/>
+                                <TextBlock Text="%  " FontSize="11" Foreground="#7F1D1D" VerticalAlignment="Center" Margin="3,0,8,0"/>
+                                <CheckBox x:Name="ChkSleepOnProtect" Content="Tắt app &amp; tắt màn hình nghỉ" IsChecked="True"
+                                          FontSize="11" Foreground="#7F1D1D" VerticalAlignment="Center"
+                                          ToolTip="Khi quá nóng/pin yếu sẽ tắt hẳn Shopee, dọn tiến trình nền và tắt màn hình cho máy nghỉ"/>
+                            </WrapPanel>
+                        </Border>
+
+                        <!-- HẸN LỊCH TỰ CHẠY THEO KHUNG GIỜ & TỰ KHỞI ĐỘNG CÙNG WINDOWS -->
+                        <Border Background="#EFF6FF" BorderBrush="#BFDBFE" BorderThickness="1" CornerRadius="6" Padding="7,3" Margin="0,0,0,6">
+                            <WrapPanel VerticalAlignment="Center">
+                                <CheckBox x:Name="ChkEnableAutoSchedule" Content="⏰ Tự chạy lúc:" IsChecked="False"
+                                          Click="ChkEnableAutoSchedule_Click"
+                                          FontSize="11" FontWeight="Bold" Foreground="#1E40AF" VerticalAlignment="Center" Margin="0,0,5,0"
+                                          ToolTip="Tự động bật kết nối ADB, mở Shopee và chạy chế độ đang chọn vào đúng các khung giờ này (hoạt động cả khi app thu gọn trong khay hệ thống)"/>
+                                <TextBox x:Name="TxtAutoScheduleTimes" Width="152" FontSize="11" Padding="4,1" Text="09:00, 12:00, 21:00, 00:00"
+                                         VerticalContentAlignment="Center" Margin="0,0,6,0"
+                                         LostFocus="TxtAutoScheduleTimes_LostFocus"
+                                         ToolTip="Nhập các khung giờ trong ngày cách nhau bằng dấu phẩy. Ví dụ: 09:00, 12:00, 21:00, 00:00 (hoặc 9h, 12h, 21h, 0h)"/>
+                                <TextBlock x:Name="TxtNextScheduleHint" Text="Đang tắt" FontSize="10.5" FontWeight="SemiBold" Foreground="#1D4ED8"
+                                           VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                <CheckBox x:Name="ChkStartWithWindows" Content="🚀 Mở cùng Windows (ngầm Tray)" IsChecked="False"
+                                          Click="ChkStartWithWindows_Click"
+                                          FontSize="11" FontWeight="SemiBold" Foreground="#0F766E" VerticalAlignment="Center"
+                                          ToolTip="Tự động khởi chạy Auto Poster thu gọn vào khay hệ thống khi mở máy tính để luôn sẵn sàng chạy lịch hẹn"/>
+                            </WrapPanel>
+                        </Border>
+
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
+                                <Button x:Name="BtnStart" Content="▶ BẮT ĐẦU BÀO XU" Click="BtnStart_Click"
+                                        Padding="14,6" FontSize="12" FontWeight="Bold" Margin="0,0,6,0"
+                                        Background="#EA580C" BorderBrush="#C2410C" Foreground="White"/>
+                                <Button x:Name="BtnPauseResume" Content="⏸ Tạm dừng" Click="BtnPauseResume_Click"
+                                        IsEnabled="False" Padding="10,6" FontSize="11.5" FontWeight="SemiBold" Margin="0,0,6,0"
+                                        Background="#FFFBEB" BorderBrush="#FCD34D" Foreground="#B45309"/>
+                                <Button x:Name="BtnStop" Content="⏹ Dừng" Click="BtnStop_Click"
+                                        IsEnabled="False" Padding="10,6" FontSize="11.5" FontWeight="SemiBold"
+                                        Background="#FEF2F2" BorderBrush="#FECACA" Foreground="#DC2626"/>
+                            </StackPanel>
+
+                            <TextBlock x:Name="TxtAdbPathHint" Text="ADB: tự động tìm..." FontSize="10" Foreground="#6B7280"
+                                       VerticalAlignment="Center" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis" Margin="10,0,0,0"/>
+                        </DockPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- THẺ 3: NHẬT KÝ HOẠT ĐỘNG -->
+                <Border Grid.Row="2" Background="White" BorderBrush="#E5E7EB" BorderThickness="1" CornerRadius="8" Padding="8,6">
+                    <DockPanel>
+                        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,4">
+                            <Button DockPanel.Dock="Right" Content="Xóa log" Click="BtnClearLog_Click" Padding="6,1" FontSize="10.5"/>
+                            <TextBlock Text="2. NHẬT KÝ ĐIỀU KHIỂN THIẾT BỊ &amp; NHẬN XU" FontWeight="Bold" FontSize="11" Foreground="#374151" VerticalAlignment="Center"/>
+                        </DockPanel>
+
+                        <TextBox x:Name="TxtLog" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"
+                                 FontFamily="Consolas" FontSize="11" Background="#111827" Foreground="#E5E7EB"
+                                 BorderThickness="0" Padding="6,4"/>
+                    </DockPanel>
+                </Border>
+            </Grid>
+
+            <!-- CỘT PHẢI: XEM TRỰC TIẾP MÀN HÌNH ĐIỆN THOẠI + ĐIỀU KHIỂN NHANH -->
+            <Border Grid.Column="1" Background="White" BorderBrush="#E5E7EB" BorderThickness="1" CornerRadius="8" Padding="8">
+                <DockPanel>
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                        <Button x:Name="BtnCaptureScreen" DockPanel.Dock="Right" Content="📸 Chụp" Click="BtnCaptureScreen_Click"
+                                Padding="7,2" FontSize="11" FontWeight="SemiBold"/>
+                        <TextBlock Text="MÀN HÌNH THIẾT BỊ" FontWeight="Bold" FontSize="11.5" Foreground="#111827" VerticalAlignment="Center"/>
+                    </DockPanel>
+
+                    <StackPanel DockPanel.Dock="Bottom" Margin="0,6,0,0">
+                        <TextBlock x:Name="TxtPreviewTimestamp" Text="Chưa chụp màn hình" FontSize="10" Foreground="#6B7280"
+                                   HorizontalAlignment="Center" Margin="0,0,0,5"/>
+                        <UniformGrid Columns="2" Rows="2">
+                            <Button x:Name="BtnQuickNextLive" Content="⬆ Live tiếp" Click="BtnQuickNextLive_Click"
+                                    Padding="4,4" FontSize="10.5" Margin="0,0,4,4" ToolTip="Vuốt lên sang livestream kế tiếp"/>
+                            <Button x:Name="BtnQuickExplore" Content="🎯 Khám phá" Click="BtnQuickExplore_Click"
+                                    Padding="4,4" FontSize="10.5" Margin="0,0,0,4" ToolTip="Mở ngăn Khám phá tìm phòng có xu"/>
+                            <Button x:Name="BtnQuickBack" Content="↩ Quay lại" Click="BtnQuickBack_Click"
+                                    Padding="4,4" FontSize="10.5" Margin="0,0,4,0" ToolTip="Gửi nút Back lên thiết bị"/>
+                            <Button x:Name="BtnQuickWake" Content="💡 Bật sáng" Click="BtnQuickWake_Click"
+                                    Padding="4,4" FontSize="10.5" Margin="0,0,0,0" ToolTip="Đánh thức màn hình điện thoại"/>
+                        </UniformGrid>
+                    </StackPanel>
+
+                    <Border Background="#111827" CornerRadius="6" Padding="3" ClipToBounds="True">
+                        <Grid>
+                            <TextBlock x:Name="TxtPreviewPlaceholder"
+                                       Text="Bấm 'Kết nối' hoặc '📸 Chụp' để xem màn hình điện thoại trực tiếp tại đây."
+                                       Foreground="#9CA3AF" FontSize="11" TextWrapping="Wrap" TextAlignment="Center"
+                                       VerticalAlignment="Center" Margin="14"/>
+                            <Image x:Name="ImgDevicePreview" Stretch="Uniform"
+                                   RenderOptions.BitmapScalingMode="HighQuality"/>
+                        </Grid>
+                    </Border>
+                </DockPanel>
+            </Border>
+        </Grid>
+
+        <!-- THANH TIẾN TRÌNH -->
+        <controls:TaskProgressBar x:Name="ProgressBarPanel" Grid.Row="2" Margin="0,8,0,0"/>
+    </Grid>
+</UserControl>

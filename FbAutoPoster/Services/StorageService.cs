@@ -16,6 +16,7 @@ namespace FbAutoPoster.Services
         private readonly string _leaveGroupConfigPath;
         private readonly string _visitFriendsConfigPath;
         private readonly string _ttsConfigPath;
+        private readonly string _shopeeLiveConfigPath;
 
         private static readonly JsonSerializerOptions JsonOptions = new()
         {
@@ -34,6 +35,7 @@ namespace FbAutoPoster.Services
             _leaveGroupConfigPath = Path.Combine(_dataDir, "leave_group_config.json");
             _visitFriendsConfigPath = Path.Combine(_dataDir, "visit_friends_config.json");
             _ttsConfigPath = Path.Combine(_dataDir, "tts_config.json");
+            _shopeeLiveConfigPath = Path.Combine(_dataDir, "shopee_live_config.json");
         }
 
         public List<PostTemplate> LoadTemplates()
@@ -203,6 +205,28 @@ namespace FbAutoPoster.Services
         {
             string json = JsonSerializer.Serialize(config, JsonOptions);
             File.WriteAllText(_ttsConfigPath, json);
+        }
+
+        public ShopeeLiveConfig LoadShopeeLiveConfig()
+        {
+            if (!File.Exists(_shopeeLiveConfigPath))
+                return new ShopeeLiveConfig();
+
+            try
+            {
+                string json = File.ReadAllText(_shopeeLiveConfigPath);
+                return JsonSerializer.Deserialize<ShopeeLiveConfig>(json, JsonOptions) ?? new ShopeeLiveConfig();
+            }
+            catch
+            {
+                return new ShopeeLiveConfig();
+            }
+        }
+
+        public void SaveShopeeLiveConfig(ShopeeLiveConfig config)
+        {
+            string json = JsonSerializer.Serialize(config, JsonOptions);
+            File.WriteAllText(_shopeeLiveConfigPath, json);
         }
 
         private static AccountWorkspaceData CreateSampleWorkspace()

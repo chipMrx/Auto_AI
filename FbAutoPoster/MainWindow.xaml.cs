@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading;
 using System.Windows;
 using System.Windows.Media;
+using System.Windows.Threading;
 using FbAutoPoster.Models;
 using FbAutoPoster.Services;
 using FbAutoPoster.Views;
@@ -22,6 +23,7 @@ namespace FbAutoPoster
         private const string LeaveGroupsFeatureId = "leave_groups";
         private const string VisitFriendsFeatureId = "visit_friends";
         private const string TextToSpeechFeatureId = "util_tts";
+        private const string ShopeeLiveCoinFeatureId = "util_shopee_live_coin";
 
         private readonly StorageService _storage = new();
         private readonly FacebookPlaywrightService _fbService = new();
@@ -34,6 +36,7 @@ namespace FbAutoPoster
         private readonly FeatureItem _leaveGroupsFeature;
         private readonly FeatureItem _visitFriendsFeature;
         private readonly FeatureItem _ttsFeature;
+        private readonly FeatureItem _shopeeLiveFeature;
 
         private AutoPosterView? _autoPosterView;
         private StrollView? _strollView;
@@ -41,6 +44,7 @@ namespace FbAutoPoster
         private LeaveGroupsView? _leaveGroupsView;
         private VisitFriendsView? _visitFriendsView;
         private TextToSpeechView? _ttsView;
+        private ShopeeLiveCoinView? _shopeeLiveView;
 
         private FeaturePlatform _activeDetailPlatform = FeaturePlatform.Facebook;
         private readonly PlatformAuthState _fbAuth = new();
@@ -52,9 +56,14 @@ namespace FbAutoPoster
 
         private WinForms.NotifyIcon? _trayIcon;
         private WinForms.ToolStripMenuItem? _trayStatusItem;
+        private WinForms.ToolStripMenuItem? _trayScheduleItem;
+        private WinForms.ToolStripMenuItem? _trayStartupItem;
         private Drawing.Icon? _trayIconAsset;
         private bool _allowRealExit;
         private bool _hasShownTrayBalloon;
+
+        private DispatcherTimer? _shopeeScheduleTimer;
+        private string _lastTriggeredScheduleKey = string.Empty;
 
         public MainWindow()
         {
@@ -218,6 +227,25 @@ namespace FbAutoPoster
             };
             _features.Add(_ttsFeature);
 
+            _shopeeLiveFeature = new FeatureItem
+            {
+                Id = ShopeeLiveCoinFeatureId,
+                Platform = FeaturePlatform.Utilities,
+                Category = "Tiện ích",
+                Name = "Bào Xu Shopee (Live / Drama / Video)",
+                Subtitle = "Tự động bào xu Shopee Live, Drama & Video trên Android thật",
+                Description = "Kết nối thiết bị Android thật qua ADB (Wi-Fi / USB), hỗ trợ đủ 3 chế độ: Shopee Live (lọc Khám phá, chờ & nhận rương Xu), Shopee Drama (xem phim, nhận rương bất ngờ & mốc 1p–90p) và Shopee Video (tự lướt video ngắn, điểm danh & nhận thưởng), kèm giảm sáng & bảo vệ nhiệt độ–pin.",
+                IconGlyph = "🪙",
+                AccentColor = "#EA580C",
+                AccentLightColor = "#FFF7ED",
+                StatusText = "Sẵn sàng",
+                StatusBackground = "#ECFDF5",
+                StatusForeground = "#047857",
+                IsAvailable = true,
+                IsEnabled = true
+            };
+            _features.Add(_shopeeLiveFeature);
+
             _featureHubView.FeatureSelected += OnFeatureSelected;
             _featureHubView.LoginRequested += platform => HandlePlatformLogin(platform);
             _featureHubView.LogoutRequested += platform => HandlePlatformLogout(platform);
@@ -227,6 +255,8 @@ namespace FbAutoPoster
 
             InitializeLoginStatusFromDisk();
             InitializeSystemTray();
+            InitializeShopeeAutoScheduler();
+            Loaded += MainWindow_Loaded;
             Closed += MainWindow_Closed;
             if (Application.Current != null)
             {
@@ -234,6 +264,20 @@ namespace FbAutoPoster
             }
 
             ShowFeatureHub();
+
+            if (App.StartMinimized)
+            {
+                ShowInTaskbar = false;
+                WindowState = WindowState.Minimized;
+            }
+        }
+
+        private void MainWindow_Loaded(object sender, RoutedEventArgs e)
+        {
+            if (App.StartMinimized)
+            {
+                HideToTray(showBalloon: false);
+            }
         }
 
         // ==========================================
@@ -713,6 +757,26 @@ namespace FbAutoPoster
                 string modeLabel = ttsCfg.Engine == "sapi" ? "Windows Offline (WAV)" : $"Online ({ttsCfg.SelectedVoiceId}, MP3)";
                 _ttsFeature.SummaryInfo = $"Chế độ: {modeLabel}  •  Tốc độ {ttsCfg.Speed:0.0}x";
             }
+
+            if (_shopeeLiveView != null && (_shopeeLiveView.SessionTotalCoins > 0 || _shopeeLiveView.SessionClaimCount > 0))
+            {
+                _shopeeLiveFeature.SummaryInfo = $"Phiên này đã nhận +{_shopeeLiveView.SessionTotalCoins:N0} Xu ({_shopeeLiveView.SessionClaimCount} lần)";
+            }
+            else
+            {
+                var slCfg = _storage.LoadShopeeLiveConfig();
+                string targetLabel = (slCfg.FarmingTarget ?? "live").ToLowerInvariant() switch
+                {
+                    "sequence" => "Chuỗi: Drama → Live → Video → Live",
+                    "drama" => "Chế độ: Shopee Drama",
+                    "video" => "Chế độ: Shopee Video",
+                    _ => $"Chế độ: Shopee Live (≥ {slCfg.MinCoinReward} Xu)"
+                };
+                string schedBadge = slCfg.EnableAutoSchedule
+                    ? $"  •  ⏰ {slCfg.AutoScheduleTimes}"
+                    : string.Empty;
+                _shopeeLiveFeature.SummaryInfo = $"Thiết bị: {slCfg.DeviceAddress}  •  {targetLabel}{schedBadge}";
+            }
         }
 
         private void OnFeatureSelected(FeatureItem feature)
@@ -729,6 +793,8 @@ namespace FbAutoPoster
                 OpenLeaveGroups();
             else if (feature.Id == TextToSpeechFeatureId)
                 OpenTextToSpeech();
+            else if (feature.Id == ShopeeLiveCoinFeatureId)
+                OpenShopeeLiveCoin();
         }
 
         private void ActivateFeatureDetailChrome(FeaturePlatform platform, string featureName)
@@ -825,6 +891,124 @@ namespace FbAutoPoster
             ActivateFeatureDetailChrome(FeaturePlatform.Utilities, _ttsFeature.Name);
         }
 
+        private ShopeeLiveCoinView EnsureShopeeLiveViewCreated()
+        {
+            if (_shopeeLiveView == null)
+            {
+                _shopeeLiveView = new ShopeeLiveCoinView();
+                _shopeeLiveView.BusyStateChanged += _ => UpdateRunningIndicators();
+                _shopeeLiveView.ProgressChanged += _ => UpdateRunningIndicators();
+                _shopeeLiveView.ScheduleConfigChanged += () =>
+                {
+                    UpdateShopeeScheduleIndicators();
+                    RefreshFeatureSummaries();
+                };
+                _shopeeLiveView.WindowsStartupChanged += enabled =>
+                {
+                    if (_trayStartupItem != null)
+                        _trayStartupItem.Checked = enabled;
+                };
+            }
+            return _shopeeLiveView;
+        }
+
+        private void OpenShopeeLiveCoin()
+        {
+            var view = EnsureShopeeLiveViewCreated();
+            MainContentHost.Content = view;
+            ActivateFeatureDetailChrome(FeaturePlatform.Utilities, _shopeeLiveFeature.Name);
+            UpdateShopeeScheduleIndicators();
+        }
+
+        // ==========================================
+        // BỘ HẸN LỊCH TỰ ĐỘNG BÀO XU SHOPEE (CHẠY NGẦM CẢ KHI Ở KHAY HỆ THỐNG)
+        // ==========================================
+        private void InitializeShopeeAutoScheduler()
+        {
+            _shopeeScheduleTimer = new DispatcherTimer
+            {
+                Interval = TimeSpan.FromSeconds(15)
+            };
+            _shopeeScheduleTimer.Tick += (_, _) => CheckShopeeAutoScheduleTick();
+            _shopeeScheduleTimer.Start();
+            UpdateShopeeScheduleIndicators();
+        }
+
+        private void UpdateShopeeScheduleIndicators()
+        {
+            try
+            {
+                var cfg = _storage.LoadShopeeLiveConfig();
+                _shopeeLiveView?.RefreshScheduleHintUi(cfg.EnableAutoSchedule, cfg.AutoScheduleTimes);
+
+                if (_trayScheduleItem != null)
+                {
+                    if (!cfg.EnableAutoSchedule)
+                    {
+                        _trayScheduleItem.Text = "⏰ Lịch bào xu Shopee: Đang tắt";
+                    }
+                    else
+                    {
+                        var slots = ShopeeLiveConfig.ParseScheduleTimes(cfg.AutoScheduleTimes);
+                        var next = ShopeeLiveConfig.GetNextScheduledOccurrence(slots, DateTime.Now);
+                        _trayScheduleItem.Text = next.HasValue
+                            ? $"⏰ Lịch Shopee kế tiếp: {next.Value:HH:mm} ({slots.Count} khung giờ)"
+                            : "⏰ Lịch bào xu Shopee: Chưa có khung giờ hợp lệ";
+                    }
+                }
+            }
+            catch { }
+        }
+
+        private void CheckShopeeAutoScheduleTick()
+        {
+            try
+            {
+                var cfg = _storage.LoadShopeeLiveConfig();
+                UpdateShopeeScheduleIndicators();
+
+                if (!cfg.EnableAutoSchedule) return;
+
+                var slots = ShopeeLiveConfig.ParseScheduleTimes(cfg.AutoScheduleTimes);
+                if (slots.Count == 0) return;
+
+                DateTime now = DateTime.Now;
+                foreach (var slot in slots)
+                {
+                    if (now.Hour == slot.Hours && now.Minute == slot.Minutes)
+                    {
+                        string triggerKey = $"{now:yyyy-MM-dd} {slot.Hours:D2}:{slot.Minutes:D2}";
+                        if (string.Equals(_lastTriggeredScheduleKey, triggerKey, StringComparison.Ordinal))
+                            return;
+
+                        _lastTriggeredScheduleKey = triggerKey;
+                        string slotLabel = $"{slot.Hours:D2}:{slot.Minutes:D2}";
+
+                        var view = EnsureShopeeLiveViewCreated();
+                        if (view.IsBusy)
+                        {
+                            view.TriggerScheduledRun(slotLabel);
+                            return;
+                        }
+
+                        try
+                        {
+                            _trayIcon?.ShowBalloonTip(
+                                3500,
+                                $"{AppDisplayName} — Lịch bào xu {slotLabel}",
+                                $"Tới khung giờ {slotLabel}, đang tự động kết nối {cfg.DeviceAddress} và chạy bào xu Shopee!",
+                                WinForms.ToolTipIcon.Info);
+                        }
+                        catch { }
+
+                        view.TriggerScheduledRun(slotLabel);
+                        return;
+                    }
+                }
+            }
+            catch { }
+        }
+
         private bool IsAnyTaskRunning()
             => _isMenuBusy
                || (_autoPosterView?.IsBusy == true)
@@ -832,7 +1016,8 @@ namespace FbAutoPoster
                || (_visitFriendsView?.IsBusy == true)
                || (_unfollowView?.IsBusy == true)
                || (_leaveGroupsView?.IsBusy == true)
-               || (_ttsView?.IsBusy == true);
+               || (_ttsView?.IsBusy == true)
+               || (_shopeeLiveView?.IsBusy == true);
 
         private void UpdateRunningIndicators()
         {
@@ -846,6 +1031,7 @@ namespace FbAutoPoster
                 bool unfollowBusy = _unfollowView?.IsBusy == true;
                 bool leaveGroupsBusy = _leaveGroupsView?.IsBusy == true;
                 bool ttsBusy = _ttsView?.IsBusy == true;
+                bool shopeeLiveBusy = _shopeeLiveView?.IsBusy == true;
 
                 UpdateFeatureCardStatus(_autoPosterFeature, autoPosterBusy, _autoPosterView?.IsPaused == true, _autoPosterView?.CurrentProgress);
                 UpdateFeatureCardStatus(_strollFeature, strollBusy, _strollView?.IsPaused == true, _strollView?.CurrentProgress);
@@ -853,6 +1039,7 @@ namespace FbAutoPoster
                 UpdateFeatureCardStatus(_unfollowFeature, unfollowBusy, _unfollowView?.IsPaused == true, _unfollowView?.CurrentProgress);
                 UpdateFeatureCardStatus(_leaveGroupsFeature, leaveGroupsBusy, _leaveGroupsView?.IsPaused == true, _leaveGroupsView?.CurrentProgress);
                 UpdateFeatureCardStatus(_ttsFeature, ttsBusy, false, null);
+                UpdateFeatureCardStatus(_shopeeLiveFeature, shopeeLiveBusy, _shopeeLiveView?.IsPaused == true, _shopeeLiveView?.CurrentProgress);
 
                 string FormatTaskTag(string name, bool isPaused, TaskProgressSnapshot? snap)
                 {
@@ -870,6 +1057,7 @@ namespace FbAutoPoster
                 if (unfollowBusy) runningNames.Add(FormatTaskTag("Unfollow", _unfollowView?.IsPaused == true, _unfollowView?.CurrentProgress));
                 if (leaveGroupsBusy) runningNames.Add(FormatTaskTag("Rời nhóm", _leaveGroupsView?.IsPaused == true, _leaveGroupsView?.CurrentProgress));
                 if (ttsBusy) runningNames.Add("Text to Speech");
+                if (shopeeLiveBusy) runningNames.Add(FormatTaskTag("Bào Xu Shopee", _shopeeLiveView?.IsPaused == true, _shopeeLiveView?.CurrentProgress));
 
                 if (runningNames.Count > 0)
                 {
@@ -877,7 +1065,8 @@ namespace FbAutoPoster
                                      || (_strollView?.IsPaused == true)
                                      || (_visitFriendsView?.IsPaused == true)
                                      || (_unfollowView?.IsPaused == true)
-                                     || (_leaveGroupsView?.IsPaused == true);
+                                     || (_leaveGroupsView?.IsPaused == true)
+                                     || (_shopeeLiveView?.IsPaused == true);
 
                     var queueSnap = FacebookSessionCoordinator.Shared.GetSnapshot();
                     string queueSuffix = string.Empty;
@@ -977,11 +1166,40 @@ namespace FbAutoPoster
                 Enabled = false
             };
 
+            _trayScheduleItem = new WinForms.ToolStripMenuItem("⏰ Lịch bào xu Shopee: Đang tắt")
+            {
+                Enabled = false
+            };
+
+            _trayStartupItem = new WinForms.ToolStripMenuItem("🚀 Khởi động cùng Windows")
+            {
+                CheckOnClick = true,
+                Checked = WindowsStartupService.IsEnabled()
+            };
+            _trayStartupItem.Click += (_, _) =>
+            {
+                bool wantEnable = _trayStartupItem.Checked;
+                var (ok, msg) = WindowsStartupService.SetEnabled(wantEnable, startMinimized: true);
+                if (!ok)
+                {
+                    _trayStartupItem.Checked = WindowsStartupService.IsEnabled();
+                }
+                Dispatcher.Invoke(() => _shopeeLiveView?.SyncStartWithWindowsCheckbox(_trayStartupItem.Checked));
+                try
+                {
+                    _trayIcon?.ShowBalloonTip(2500, AppDisplayName, msg, ok ? WinForms.ToolTipIcon.Info : WinForms.ToolTipIcon.Warning);
+                }
+                catch { }
+            };
+
             var exitItem = new WinForms.ToolStripMenuItem("Thoát hẳn ứng dụng");
             exitItem.Click += (_, _) => Dispatcher.Invoke(RequestFullExit);
 
             menu.Items.Add(openItem);
             menu.Items.Add(_trayStatusItem);
+            menu.Items.Add(_trayScheduleItem);
+            menu.Items.Add(new WinForms.ToolStripSeparator());
+            menu.Items.Add(_trayStartupItem);
             menu.Items.Add(new WinForms.ToolStripSeparator());
             menu.Items.Add(exitItem);
 
@@ -1033,7 +1251,7 @@ namespace FbAutoPoster
             catch { }
         }
 
-        private void HideToTray()
+        private void HideToTray(bool showBalloon = true)
         {
             if (_trayIcon != null)
             {
@@ -1044,7 +1262,7 @@ namespace FbAutoPoster
             Hide();
 
             bool busy = IsAnyTaskRunning();
-            if (_trayIcon != null && (!_hasShownTrayBalloon || busy))
+            if (showBalloon && _trayIcon != null && (!_hasShownTrayBalloon || busy))
             {
                 _hasShownTrayBalloon = true;
                 string tip = busy
@@ -1103,6 +1321,7 @@ namespace FbAutoPoster
 
         private void StopAllRunningTasks()
         {
+            _shopeeScheduleTimer?.Stop();
             _menuCts?.Cancel();
             _autoPosterView?.CancelRunningOperation();
             _strollView?.CancelRunningOperation();
@@ -1110,6 +1329,7 @@ namespace FbAutoPoster
             _unfollowView?.CancelRunningOperation();
             _leaveGroupsView?.CancelRunningOperation();
             _ttsView?.CancelRunningOperation();
+            _shopeeLiveView?.CancelRunningOperation();
         }
 
         private void DisposeTrayIcon()
