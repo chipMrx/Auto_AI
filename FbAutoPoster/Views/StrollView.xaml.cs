@@ -331,6 +331,12 @@ namespace FbAutoPoster.Views
                 return;
             }
 
+            if (!FacebookSessionCoordinator.Shared.ValidateCanJoin("Đi dạo", identity, out string joinErr))
+            {
+                MessageBox.Show(joinErr, "Không được phép chạy song song", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
             int minMin = ParseIntOrDefault(TxtMinMinutes.Text, 3, 1);
             int maxMin = Math.Max(minMin, ParseIntOrDefault(TxtMaxMinutes.Text, 5, minMin));
             int maxPosts = ParseIntOrDefault(TxtMaxPosts.Text, 10, 1);

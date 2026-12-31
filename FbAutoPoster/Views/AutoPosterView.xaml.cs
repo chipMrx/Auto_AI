@@ -765,6 +765,22 @@ namespace FbAutoPoster.Views
                             MessageBoxImage.Warning);
                         return;
                     }
+
+                    // Bắt buộc tất cả mẫu bài đăng trong chuỗi phải thuộc CÙNG 1 tư cách thực hiện
+                    var baseIdentity = entries[0].Identity;
+                    var conflictEntries = entries
+                        .Where(x => !FacebookSessionCoordinator.AreSameIdentity(x.Identity, baseIdentity))
+                        .ToList();
+                    if (conflictEntries.Count > 0)
+                    {
+                        string detailList = string.Join("\n", entries.Select(x => $"• {x.TemplateName}: {x.Identity.DisplayName}"));
+                        MessageBox.Show(
+                            $"Không được phép chạy Auto Poster với nhiều tư cách khác nhau trong cùng một phiên!\n\n{detailList}\n\nVui lòng chỉ tích các mẫu thuộc CÙNG 1 tư cách (ví dụ cùng là {baseIdentity.DisplayName}).",
+                            "Khác tư cách thực hiện",
+                            MessageBoxButton.OK,
+                            MessageBoxImage.Warning);
+                        return;
+                    }
                 }
                 else
                 {
@@ -793,6 +809,13 @@ namespace FbAutoPoster.Views
                         TargetGroups = selectedGroups,
                         Payload = singlePayload
                     });
+                }
+
+                // Kiểm tra tư cách so với phiên Chrome đang hoạt động (nếu có chức năng khác đang chạy)
+                if (!FacebookSessionCoordinator.Shared.ValidateCanJoin("Auto Poster", entries[0].Identity, out string joinErr))
+                {
+                    MessageBox.Show(joinErr, "Không được phép chạy song song", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
                 }
 
                 lock (_payloadSync)
@@ -892,6 +915,12 @@ namespace FbAutoPoster.Views
             if (string.IsNullOrWhiteSpace(TxtContent.Text) && _images.Count == 0)
             {
                 MessageBox.Show("Bài đăng cần có nội dung hoặc ít nhất 1 hình ảnh.", "Thiếu nội dung");
+                return;
+            }
+
+            if (!FacebookSessionCoordinator.Shared.ValidateCanJoin("Auto Poster", identity, out string singleJoinErr))
+            {
+                MessageBox.Show(singleJoinErr, "Không được phép chạy song song", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 

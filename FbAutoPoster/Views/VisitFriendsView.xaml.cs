@@ -337,6 +337,12 @@ namespace FbAutoPoster.Views
             var scanOpts = BuildScanOptions();
             if (scanOpts == null) return;
 
+            if (!FacebookSessionCoordinator.Shared.ValidateCanJoin("Quét danh sách", identity, out string scanJoinErr))
+            {
+                MessageBox.Show(scanJoinErr, "Không được phép chạy song song", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
             SaveCurrentConfig();
             SetBusyState(true);
             _cts = new CancellationTokenSource();
@@ -424,6 +430,12 @@ namespace FbAutoPoster.Views
 
                 autoScanOptions = BuildScanOptions();
                 if (autoScanOptions == null) return;
+            }
+
+            if (!FacebookSessionCoordinator.Shared.ValidateCanJoin("Ghé thăm & Like", identity, out string visitJoinErr))
+            {
+                MessageBox.Show(visitJoinErr, "Không được phép chạy song song", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
             }
 
             SaveCurrentConfig();

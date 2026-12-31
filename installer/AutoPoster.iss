@@ -1,6 +1,6 @@
 ; Inno Setup 6/7 Script for Auto Poster (Self-Contained .NET 8 x64 + Playwright)
 #define MyAppName "Auto Poster"
-#define MyAppVersion "1.0.2"
+#define MyAppVersion "1.0.3"
 #define MyAppReleaseTitle "facebook-auto"
 #define MyAppPublisher "Auto Poster"
 #define MyAppExeName "FbAutoPoster.exe"
@@ -24,6 +24,7 @@ OutputBaseFilename={#MyAppReleaseTitle}_Setup_v{#MyAppVersion}
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
+SetupIconFile=..\FbAutoPoster\Assets\app.ico
 UninstallDisplayName={#MyAppName}
 UninstallDisplayIcon={app}\{#MyAppExeName}
 CloseApplications=yes

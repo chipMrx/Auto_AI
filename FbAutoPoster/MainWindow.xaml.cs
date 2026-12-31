@@ -8,6 +8,8 @@ using System.Windows.Media;
 using FbAutoPoster.Models;
 using FbAutoPoster.Services;
 using FbAutoPoster.Views;
+using Drawing = System.Drawing;
+using WinForms = System.Windows.Forms;
 
 namespace FbAutoPoster
 {
@@ -47,6 +49,12 @@ namespace FbAutoPoster
 
         private bool _isMenuBusy;
         private CancellationTokenSource? _menuCts;
+
+        private WinForms.NotifyIcon? _trayIcon;
+        private WinForms.ToolStripMenuItem? _trayStatusItem;
+        private Drawing.Icon? _trayIconAsset;
+        private bool _allowRealExit;
+        private bool _hasShownTrayBalloon;
 
         public MainWindow()
         {
@@ -215,8 +223,16 @@ namespace FbAutoPoster
             _featureHubView.LogoutRequested += platform => HandlePlatformLogout(platform);
             _featureHubView.SyncRequested += platform => HandlePlatformSync(platform);
             _featureHubView.SetFeatures(_features);
+            FacebookSessionCoordinator.Shared.StateChanged += _ => UpdateRunningIndicators();
 
             InitializeLoginStatusFromDisk();
+            InitializeSystemTray();
+            Closed += MainWindow_Closed;
+            if (Application.Current != null)
+            {
+                Application.Current.SessionEnding += (_, _) => _allowRealExit = true;
+            }
+
             ShowFeatureHub();
         }
 
@@ -284,9 +300,17 @@ namespace FbAutoPoster
             BtnDetailLogin.Content = activeAuth.IsLoggedIn ? "Đăng nhập lại" : "Đăng nhập";
             BtnDetailLogin.IsEnabled = !anyBusy;
             BtnDetailLogout.IsEnabled = !anyBusy && activeAuth.IsLoggedIn;
-            BtnDetailSyncGroups.IsEnabled = !anyBusy;
+
+            // Cho phép bấm 'Đồng bộ nhóm' ngay trong màn hình chi tiết Facebook khi đang chạy song song (sẽ kiểm tra cùng tư cách & xếp hàng)
+            bool canSyncDetail = _activeDetailPlatform == FeaturePlatform.Facebook
+                ? (!_isMenuBusy && !IsExclusiveFacebookTaskRunning())
+                : !anyBusy;
+            BtnDetailSyncGroups.IsEnabled = canSyncDetail;
             UpdateDetailSyncButtonTooltip();
         }
+
+        private bool IsExclusiveFacebookTaskRunning()
+            => (_unfollowView?.IsBusy == true) || (_leaveGroupsView?.IsBusy == true);
 
         private PostingIdentity? GetActiveDetailSelectedIdentity()
         {
@@ -407,12 +431,35 @@ namespace FbAutoPoster
                 return;
             }
 
-            if (IsAnyTaskRunning()) return;
+            if (_isMenuBusy) return;
+
+            bool syncSingleIdentity = targetIdentity != null;
+            if (syncSingleIdentity)
+            {
+                // Đồng bộ theo 1 tư cách ở màn hình chi tiết -> được phép chạy song song nếu CÙNG tư cách phiên Chrome đang chạy
+                if (!FacebookSessionCoordinator.Shared.ValidateCanJoin("Đồng bộ nhóm", targetIdentity, out string joinErr))
+                {
+                    MessageBox.Show(joinErr, "Không được phép chạy song song", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+            }
+            else
+            {
+                // Đồng bộ tất cả tư cách ở Dashboard phải chuyển đổi qua lại nhiều Fanpage -> không được chạy chung khi phiên khác đang chạy
+                if (!FacebookSessionCoordinator.Shared.ValidateCanAcquireExclusive("Đồng bộ tất cả tư cách", out string exclErr))
+                {
+                    MessageBox.Show(
+                        exclErr + "\n\nMẹo: Nếu chỉ muốn đồng bộ nhóm của tư cách đang chạy, hãy mở một chức năng Facebook và bấm 'Đồng bộ nhóm' ở thanh trên cùng.",
+                        "Không được phép chạy song song",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Warning);
+                    return;
+                }
+            }
 
             var workspace = _storage.LoadWorkspace();
             string channel = string.IsNullOrWhiteSpace(workspace.PreferredBrowserChannel) ? "chrome" : workspace.PreferredBrowserChannel;
 
-            bool syncSingleIdentity = targetIdentity != null;
             SetMenuBusyState(true, syncSingleIdentity
                 ? $"Đang đồng bộ nhóm cho {targetIdentity!.DisplayName}..."
                 : "Đang đồng bộ tất cả nhóm theo mọi tư cách đăng nhập...");
@@ -789,6 +836,8 @@ namespace FbAutoPoster
 
         private void UpdateRunningIndicators()
         {
+            if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
+
             Dispatcher.Invoke(() =>
             {
                 bool autoPosterBusy = _autoPosterView?.IsBusy == true;
@@ -829,12 +878,29 @@ namespace FbAutoPoster
                                      || (_visitFriendsView?.IsPaused == true)
                                      || (_unfollowView?.IsPaused == true)
                                      || (_leaveGroupsView?.IsPaused == true);
-                    TxtRunningStatus.Text = $"{(anyPaused ? "⏸" : "●")} {string.Join(" & ", runningNames)}";
+
+                    var queueSnap = FacebookSessionCoordinator.Shared.GetSnapshot();
+                    string queueSuffix = string.Empty;
+                    if (queueSnap.IsSharedSessionActive && queueSnap.ActiveIdentity != null)
+                    {
+                        string runningNow = !string.IsNullOrWhiteSpace(queueSnap.RunningFeatureLabel)
+                            ? $" • Chrome: {queueSnap.RunningFeatureLabel}"
+                            : string.Empty;
+                        string queuedInfo = queueSnap.QueuedCount > 0
+                            ? $" (đợi: {queueSnap.QueuedCount})"
+                            : string.Empty;
+                        queueSuffix = $"  |  {queueSnap.ActiveIdentity.DisplayName}{runningNow}{queuedInfo}";
+                    }
+
+                    string summary = string.Join(" & ", runningNames);
+                    TxtRunningStatus.Text = $"{(anyPaused ? "⏸" : "●")} {summary}{queueSuffix}";
                     BadgeRunningStatus.Visibility = Visibility.Visible;
+                    UpdateTrayStatus(summary);
                 }
                 else
                 {
                     BadgeRunningStatus.Visibility = Visibility.Collapsed;
+                    UpdateTrayStatus(null);
                 }
 
                 SyncAuthUIEverywhere();
@@ -869,34 +935,221 @@ namespace FbAutoPoster
             ShowFeatureHub();
         }
 
-        private void MainWindow_Closing(object? sender, CancelEventArgs e)
+        // ==========================================
+        // KHAY HỆ THỐNG (SYSTEM TRAY) & ĐÓNG CỬA SỔ CHẠY NGẦM
+        // ==========================================
+        private void InitializeSystemTray()
+        {
+            try
+            {
+                var resInfo = Application.GetResourceStream(new Uri("pack://application:,,,/Assets/app.ico"));
+                if (resInfo?.Stream != null)
+                {
+                    using (resInfo.Stream)
+                    {
+                        _trayIconAsset = new Drawing.Icon(resInfo.Stream);
+                    }
+                }
+            }
+            catch { }
+
+            if (_trayIconAsset == null)
+            {
+                try
+                {
+                    string? exePath = Environment.ProcessPath;
+                    if (!string.IsNullOrWhiteSpace(exePath))
+                    {
+                        _trayIconAsset = Drawing.Icon.ExtractAssociatedIcon(exePath);
+                    }
+                }
+                catch { }
+            }
+
+            var menu = new WinForms.ContextMenuStrip();
+
+            var openItem = new WinForms.ToolStripMenuItem("Mở Auto Poster");
+            openItem.Font = new Drawing.Font(openItem.Font, Drawing.FontStyle.Bold);
+            openItem.Click += (_, _) => Dispatcher.Invoke(RestoreFromTray);
+
+            _trayStatusItem = new WinForms.ToolStripMenuItem("Trạng thái: Sẵn sàng")
+            {
+                Enabled = false
+            };
+
+            var exitItem = new WinForms.ToolStripMenuItem("Thoát hẳn ứng dụng");
+            exitItem.Click += (_, _) => Dispatcher.Invoke(RequestFullExit);
+
+            menu.Items.Add(openItem);
+            menu.Items.Add(_trayStatusItem);
+            menu.Items.Add(new WinForms.ToolStripSeparator());
+            menu.Items.Add(exitItem);
+
+            _trayIcon = new WinForms.NotifyIcon
+            {
+                Icon = _trayIconAsset ?? Drawing.SystemIcons.Application,
+                Text = $"{AppDisplayName} — Sẵn sàng",
+                ContextMenuStrip = menu,
+                Visible = true
+            };
+
+            _trayIcon.MouseClick += (_, args) =>
+            {
+                if (args.Button == WinForms.MouseButtons.Left)
+                {
+                    Dispatcher.Invoke(RestoreFromTray);
+                }
+            };
+            _trayIcon.DoubleClick += (_, _) => Dispatcher.Invoke(RestoreFromTray);
+        }
+
+        private void UpdateTrayStatus(string? runningSummary)
+        {
+            if (_trayIcon == null) return;
+
+            string fullStatus = string.IsNullOrWhiteSpace(runningSummary)
+                ? "Trạng thái: Sẵn sàng"
+                : $"Đang chạy: {runningSummary}";
+
+            if (_trayStatusItem != null)
+            {
+                _trayStatusItem.Text = fullStatus.Length > 70
+                    ? fullStatus.Substring(0, 67) + "..."
+                    : fullStatus;
+            }
+
+            // WinForms NotifyIcon.Text chỉ cho phép tối đa 63 ký tự
+            string tooltip = string.IsNullOrWhiteSpace(runningSummary)
+                ? $"{AppDisplayName} — Sẵn sàng"
+                : $"{AppDisplayName}: {runningSummary}";
+
+            if (tooltip.Length > 63)
+                tooltip = tooltip.Substring(0, 60) + "...";
+
+            try
+            {
+                _trayIcon.Text = tooltip;
+            }
+            catch { }
+        }
+
+        private void HideToTray()
+        {
+            if (_trayIcon != null)
+            {
+                _trayIcon.Visible = true;
+            }
+
+            ShowInTaskbar = false;
+            Hide();
+
+            bool busy = IsAnyTaskRunning();
+            if (_trayIcon != null && (!_hasShownTrayBalloon || busy))
+            {
+                _hasShownTrayBalloon = true;
+                string tip = busy
+                    ? "Các tác vụ vẫn đang chạy ngầm. Nhấp icon ở khay hệ thống để mở lại hoặc chuột phải → Thoát hẳn."
+                    : "Auto Poster đã thu gọn vào khay hệ thống. Nhấp icon để mở lại hoặc chuột phải → Thoát hẳn.";
+                try
+                {
+                    _trayIcon.ShowBalloonTip(3000, AppDisplayName, tip, WinForms.ToolTipIcon.Info);
+                }
+                catch { }
+            }
+        }
+
+        private void RestoreFromTray()
+        {
+            ShowInTaskbar = true;
+            if (!IsVisible)
+            {
+                Show();
+            }
+
+            if (WindowState == WindowState.Minimized)
+            {
+                WindowState = WindowState.Normal;
+            }
+
+            Activate();
+            Topmost = true;
+            Topmost = false;
+            Focus();
+        }
+
+        private void RequestFullExit()
         {
             if (IsAnyTaskRunning())
             {
+                RestoreFromTray();
                 var confirm = MessageBox.Show(
-                    "Đang có tác vụ tự động chạy. Bạn có chắc muốn dừng và đóng ứng dụng không?",
-                    "Xác nhận thoát",
+                    this,
+                    "Đang có tác vụ tự động chạy ngầm. Bạn có chắc muốn dừng tất cả và thoát hẳn ứng dụng không?",
+                    "Xác nhận thoát Auto Poster",
                     MessageBoxButton.YesNo,
                     MessageBoxImage.Warning);
 
                 if (confirm != MessageBoxResult.Yes)
                 {
-                    e.Cancel = true;
                     return;
                 }
+            }
 
-                _menuCts?.Cancel();
-                _autoPosterView?.CancelRunningOperation();
-                _strollView?.CancelRunningOperation();
-                _visitFriendsView?.CancelRunningOperation();
-                _unfollowView?.CancelRunningOperation();
-                _leaveGroupsView?.CancelRunningOperation();
-                _ttsView?.CancelRunningOperation();
-            }
-            else
+            StopAllRunningTasks();
+            _allowRealExit = true;
+            DisposeTrayIcon();
+            Close();
+        }
+
+        private void StopAllRunningTasks()
+        {
+            _menuCts?.Cancel();
+            _autoPosterView?.CancelRunningOperation();
+            _strollView?.CancelRunningOperation();
+            _visitFriendsView?.CancelRunningOperation();
+            _unfollowView?.CancelRunningOperation();
+            _leaveGroupsView?.CancelRunningOperation();
+            _ttsView?.CancelRunningOperation();
+        }
+
+        private void DisposeTrayIcon()
+        {
+            if (_trayIcon != null)
             {
-                _ttsView?.CancelRunningOperation();
+                try
+                {
+                    _trayIcon.Visible = false;
+                    _trayIcon.ContextMenuStrip?.Dispose();
+                    _trayIcon.Dispose();
+                }
+                catch { }
+                _trayIcon = null;
             }
+
+            if (_trayIconAsset != null)
+            {
+                try { _trayIconAsset.Dispose(); } catch { }
+                _trayIconAsset = null;
+            }
+        }
+
+        private void MainWindow_Closing(object? sender, CancelEventArgs e)
+        {
+            // Nhấn nút X: giữ nguyên tất cả tác vụ đang chạy và thu gọn vào khay hệ thống (System Tray)
+            if (!_allowRealExit)
+            {
+                e.Cancel = true;
+                HideToTray();
+                return;
+            }
+
+            StopAllRunningTasks();
+            DisposeTrayIcon();
+        }
+
+        private void MainWindow_Closed(object? sender, EventArgs e)
+        {
+            DisposeTrayIcon();
         }
     }
 }
